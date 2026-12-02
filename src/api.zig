@@ -4,19 +4,25 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Status = std.http.Status;
 const Store = @import("Store.zig");
+const qr = @import("qr.zig");
 
 pub const max_body = 8 * 1024;
 
 pub const Request = struct {
     method: std.http.Method,
     path: []const u8,
+    /// The part after "?", still percent-encoded.
+    query: []const u8 = "",
     /// From "Authorization: Bearer <token>".
     token: ?[]const u8 = null,
     body: []const u8 = "",
+    /// Unix time in seconds.
+    now: i64,
 };
 
 pub const Response = struct {
     status: Status = .ok,
+    content_type: []const u8 = "application/json; charset=utf-8",
     body: []const u8,
     /// The store was modified and should be saved.
     changed: bool = false,
@@ -29,9 +35,11 @@ pub const Config = struct {
 };
 
 pub fn handle(arena: Allocator, store: *Store, config: Config, req: Request) Allocator.Error!Response {
-    const Route = enum { config, create, game, remove, draw, pick, delete, join, me, reveal, leave };
+    const Route = enum { config, public, qr, create, game, remove, draw, pick, delete, join, me, reveal, hide, leave };
     const routes = std.StaticStringMap(struct { std.http.Method, Route }).initComptime(.{
         .{ "/api/config", .{ .GET, .config } },
+        .{ "/api/public", .{ .GET, .public } },
+        .{ "/api/qr", .{ .GET, .qr } },
         .{ "/api/games", .{ .POST, .create } },
         .{ "/api/game", .{ .GET, .game } },
         .{ "/api/game/remove", .{ .POST, .remove } },
@@ -41,6 +49,7 @@ pub fn handle(arena: Allocator, store: *Store, config: Config, req: Request) All
         .{ "/api/join", .{ .POST, .join } },
         .{ "/api/me", .{ .GET, .me } },
         .{ "/api/me/reveal", .{ .POST, .reveal } },
+        .{ "/api/me/hide", .{ .POST, .hide } },
         .{ "/api/me/leave", .{ .POST, .leave } },
     });
     const method, const route = routes.get(req.path) orelse return fail(arena, .not_found, "not_found");
@@ -49,6 +58,8 @@ pub fn handle(arena: Allocator, store: *Store, config: Config, req: Request) All
     var ctx: Context = .{ .arena = arena, .store = store, .config = config, .req = req };
     return switch (route) {
         .config => ctx.getConfig(),
+        .public => ctx.publicState(),
+        .qr => ctx.qrCode(),
         .create => ctx.createGame(),
         .game, .remove, .draw, .pick, .delete => {
             const game = store.gameByAdmin(req.token orelse "") orelse return fail(arena, .unauthorized, "unknown_token");
@@ -62,11 +73,12 @@ pub fn handle(arena: Allocator, store: *Store, config: Config, req: Request) All
             };
         },
         .join => ctx.join(),
-        .me, .reveal, .leave => {
+        .me, .reveal, .hide, .leave => {
             const seat = store.seatByToken(req.token orelse "") orelse return fail(arena, .unauthorized, "unknown_token");
             return switch (route) {
                 .me => ctx.me(seat),
                 .reveal => ctx.reveal(seat),
+                .hide => ctx.hide(seat),
                 .leave => ctx.leave(seat),
                 else => unreachable,
             };
@@ -91,6 +103,26 @@ const Context = struct {
             .version = ctx.config.version,
             .password = ctx.config.password != null,
         }, false);
+    }
+
+    /// For the join page on the projector: nothing secret, not even names.
+    fn publicState(ctx: *Context) !Response {
+        const code = try queryParam(ctx.arena, ctx.req.query, "code") orelse return badRequest(ctx.arena);
+        const game = ctx.store.gameByCode(code) orelse return fail(ctx.arena, .not_found, "no_such_game");
+        return ok(ctx.arena, .{
+            .code = &game.code,
+            .title = game.title,
+            .players = game.players.items.len,
+            .drawn = game.drawn,
+        }, false);
+    }
+
+    fn qrCode(ctx: *Context) !Response {
+        const text = try queryParam(ctx.arena, ctx.req.query, "text") orelse return badRequest(ctx.arena);
+        const code = qr.encode(text) catch return badRequest(ctx.arena);
+        var out: std.Io.Writer.Allocating = .init(ctx.arena);
+        code.writeSvg(&out.writer) catch return error.OutOfMemory;
+        return .{ .content_type = "image/svg+xml", .body = out.written() };
     }
 
     fn createGame(ctx: *Context) !Response {
@@ -136,7 +168,7 @@ const Context = struct {
 
     fn deleteGame(ctx: *Context, game: *Store.Game) !Response {
         ctx.store.deleteGame(game);
-        return ok(ctx.arena, .{}, true);
+        return .{ .body = "{}", .changed = true };
     }
 
     fn changed(ctx: *Context, game: *Store.Game) !Response {
@@ -157,9 +189,17 @@ const Context = struct {
     }
 
     fn me(ctx: *Context, seat: Store.Seat) !Response {
-        const state = if (!seat.game.drawn) "waiting" else if (seat.player.seen) "seen" else "drawn";
+        const p = seat.player;
+        const state = if (!seat.game.drawn)
+            "waiting"
+        else if (!p.seen)
+            "drawn"
+        else if (p.showing(ctx.req.now))
+            "showing"
+        else
+            "seen";
         return ok(ctx.arena, .{
-            .name = seat.player.name,
+            .name = p.name,
             .title = seat.game.title,
             .code = &seat.game.code,
             .players = seat.game.players.items.len,
@@ -168,15 +208,38 @@ const Context = struct {
     }
 
     fn reveal(ctx: *Context, seat: Store.Seat) !Response {
-        const murderer = Store.reveal(seat.game, seat.player) catch |e| return storeError(ctx.arena, e);
-        return ok(ctx.arena, .{ .murderer = murderer }, true);
+        const now = ctx.req.now;
+        const first = !seat.player.seen;
+        const murderer = Store.reveal(seat.game, seat.player, now) catch |e| return storeError(ctx.arena, e);
+        return ok(ctx.arena, .{
+            .murderer = murderer,
+            .seconds = seat.player.secondsLeft(now),
+        }, first);
+    }
+
+    fn hide(_: *Context, seat: Store.Seat) !Response {
+        const was_open = seat.player.seen_at != 0;
+        Store.hide(seat.player);
+        return .{ .body = "{}", .changed = was_open };
     }
 
     fn leave(ctx: *Context, seat: Store.Seat) !Response {
         ctx.store.removePlayer(seat.game, seat.player.id) catch |e| return storeError(ctx.arena, e);
-        return ok(ctx.arena, .{}, true);
+        return .{ .body = "{}", .changed = true };
     }
 };
+
+fn queryParam(arena: Allocator, query: []const u8, name: []const u8) Allocator.Error!?[]u8 {
+    var pairs = std.mem.splitScalar(u8, query, '&');
+    while (pairs.next()) |pair| {
+        const eq = std.mem.findScalar(u8, pair, '=') orelse continue;
+        if (!std.mem.eql(u8, pair[0..eq], name)) continue;
+        const value = try arena.dupe(u8, pair[eq + 1 ..]);
+        std.mem.replaceScalar(u8, value, '+', ' ');
+        return std.Uri.percentDecodeInPlace(value);
+    }
+    return null;
+}
 
 fn passwordMatches(expected: []const u8, given: []const u8) bool {
     const Sha256 = std.crypto.hash.sha2.Sha256;
@@ -231,6 +294,7 @@ const TestApi = struct {
     prng: std.Random.DefaultPrng,
     store: Store,
     config: Config = .{ .version = "0.1" },
+    now: i64 = 1_800_000_000,
 
     fn init(t: *TestApi) void {
         t.* = .{
@@ -246,12 +310,15 @@ const TestApi = struct {
         t.arena.deinit();
     }
 
-    fn call(t: *TestApi, method: std.http.Method, path: []const u8, token: ?[]const u8, body: []const u8) !Response {
+    fn call(t: *TestApi, method: std.http.Method, target: []const u8, token: ?[]const u8, body: []const u8) !Response {
+        const q = std.mem.findScalar(u8, target, '?');
         return handle(t.arena.allocator(), &t.store, t.config, .{
             .method = method,
-            .path = path,
+            .path = target[0 .. q orelse target.len],
+            .query = if (q) |i| target[i + 1 ..] else "",
             .token = token,
             .body = body,
+            .now = t.now,
         });
     }
 
@@ -299,6 +366,18 @@ test "a whole game" {
     try testing.expectEqualStrings("drawn", try t.field(try t.call(.GET, "/api/me", anna, ""), "state"));
     const first = try t.call(.POST, "/api/me/reveal", anna, "");
     try testing.expectEqual(Status.ok, first.status);
+    try testing.expect(first.changed);
+    try testing.expect(std.mem.find(u8, first.body, "\"seconds\":30") != null);
+
+    // The page was reloaded while the role was shown.
+    t.now += 10;
+    try testing.expectEqualStrings("showing", try t.field(try t.call(.GET, "/api/me", anna, ""), "state"));
+    const again = try t.call(.POST, "/api/me/reveal", anna, "");
+    try testing.expectEqualStrings(first.body[0..std.mem.findScalar(u8, first.body, ',').?], again.body[0..std.mem.findScalar(u8, again.body, ',').?]);
+    try testing.expect(std.mem.find(u8, again.body, "\"seconds\":20") != null);
+    try testing.expect(!again.changed);
+
+    try testing.expect((try t.call(.POST, "/api/me/hide", anna, "")).changed);
     try testing.expectEqual(Status.conflict, (try t.call(.POST, "/api/me/reveal", anna, "")).status);
     try testing.expectEqualStrings("seen", try t.field(try t.call(.GET, "/api/me", anna, ""), "state"));
 
@@ -325,7 +404,51 @@ test "players only learn their own role" {
     const me = try t.call(.GET, "/api/me", anna, "");
     try testing.expect(std.mem.find(u8, me.body, "murderer") == null);
     try testing.expect(std.mem.find(u8, me.body, "Ben") == null);
-    try testing.expectEqualStrings("{\"murderer\":false}", (try t.call(.POST, "/api/me/reveal", anna, "")).body);
+    try testing.expectEqualStrings("{\"murderer\":false,\"seconds\":30}", (try t.call(.POST, "/api/me/reveal", anna, "")).body);
+
+    t.now += Store.show_seconds;
+    try testing.expectEqualStrings("seen", try t.field(try t.call(.GET, "/api/me", anna, ""), "state"));
+    try testing.expectEqual(Status.conflict, (try t.call(.POST, "/api/me/reveal", anna, "")).status);
+}
+
+test "the public view shows no names" {
+    var t: TestApi = undefined;
+    t.init();
+    defer t.deinit();
+
+    const created = try t.call(.POST, "/api/games", null, "{\"title\":\"Camp\"}");
+    const code = try t.field(created, "code");
+    _ = try t.join(code, "Anna");
+
+    const public = try t.call(.GET, try std.fmt.allocPrint(t.arena.allocator(), "/api/public?code={s}", .{code}), null, "");
+    try testing.expectEqualStrings(
+        try std.fmt.allocPrint(t.arena.allocator(), "{{\"code\":\"{s}\",\"title\":\"Camp\",\"players\":1,\"drawn\":false}}", .{code}),
+        public.body,
+    );
+    try testing.expectEqual(Status.not_found, (try t.call(.GET, "/api/public?code=000000", null, "")).status);
+    try testing.expectEqual(Status.bad_request, (try t.call(.GET, "/api/public", null, "")).status);
+}
+
+test "qr codes" {
+    var t: TestApi = undefined;
+    t.init();
+    defer t.deinit();
+
+    const r = try t.call(.GET, "/api/qr?text=https%3A%2F%2Fexample.org%2F%3Fcode%3D123456", null, "");
+    try testing.expectEqual(Status.ok, r.status);
+    try testing.expectEqualStrings("image/svg+xml", r.content_type);
+    try testing.expect(std.mem.startsWith(u8, r.body, "<svg"));
+
+    const long = "/api/qr?text=" ++ @as([qr.max_len + 1]u8, @splat('a'));
+    try testing.expectEqual(Status.bad_request, (try t.call(.GET, long, null, "")).status);
+}
+
+test "query parameters" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try testing.expectEqualStrings("a b/c", (try queryParam(a, "x=1&text=a+b%2Fc", "text")).?);
+    try testing.expectEqual(null, try queryParam(a, "texts=1&text", "text"));
 }
 
 test "password protects creating games" {

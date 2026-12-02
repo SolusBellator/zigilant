@@ -48,6 +48,7 @@ input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 input.code { font-size: 26px; letter-spacing: .15em; text-align: center; font-variant-numeric: tabular-nums; }
 .primary { background: var(--accent); color: var(--accent-text); border: 0; border-radius: 10px; padding: 12px 20px; font-weight: 600; cursor: pointer; }
 .primary:disabled { opacity: .5; cursor: not-allowed; }
+a.primary { display: inline-block; text-decoration: none; }
 .secondary { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 9px 16px; cursor: pointer; }
 .secondary:hover { border-color: var(--accent); }
 .danger { color: var(--bad); }
@@ -62,7 +63,6 @@ input.code { font-size: 26px; letter-spacing: .15em; text-align: center; font-va
 .role { text-align: center; padding: 36px 20px; }
 .role strong { display: block; font-size: 30px; line-height: 1.2; margin: 8px 0 16px; }
 
-.code-big { font-size: 44px; font-weight: 800; letter-spacing: .08em; font-variant-numeric: tabular-nums; line-height: 1.1; margin: 4px 0 8px; }
 .stat { font-size: 15px; color: var(--muted); }
 
 .list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
@@ -78,6 +78,19 @@ input.code { font-size: 26px; letter-spacing: .15em; text-align: center; font-va
 .list a { color: inherit; }
 .panel .empty { color: var(--muted); margin: 0; }
 
+.wrap.show { max-width: 1100px; }
+.show .panel { padding: 28px 32px; }
+.show h2 { font-size: clamp(24px, 3.5vw, 40px); margin-bottom: 20px; }
+.show .step { font-size: clamp(18px, 2.4vw, 28px); margin: 0 0 8px; }
+.code-huge { font-size: clamp(56px, 11vw, 150px); font-weight: 800; letter-spacing: .06em; line-height: 1.05;
+  font-variant-numeric: tabular-nums; margin: 8px 0 0; white-space: nowrap; }
+.big-text { font-size: clamp(36px, 6vw, 80px); font-weight: 800; line-height: 1.1; margin: 8px 0 24px; }
+.show-grid { display: grid; grid-template-columns: 1fr auto; gap: 32px; align-items: center; }
+.show .qr { margin: 0; text-align: center; }
+.show .qr img { display: block; margin: 0 auto; width: clamp(200px, 30vw, 360px); height: auto; background: #fff; border-radius: 12px; padding: 4px; }
+.show .qr figcaption { color: var(--muted); font-size: 16px; margin-top: 8px; }
+.show .count { font-size: clamp(18px, 2.4vw, 28px); color: var(--muted); margin: 24px 0 0; }
+@media (max-width: 760px) { .show-grid { grid-template-columns: 1fr; } }
 .actions { margin-top: 16px; }
 .actions > p:last-child { margin-bottom: 0; }
 details summary { cursor: pointer; font-weight: 600; }

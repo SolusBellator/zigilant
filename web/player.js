@@ -3,6 +3,8 @@
 let token = store.get("player");
 let me = null;
 let role = null; // only set while the role is on screen
+let hideAt = 0;
+let countdown = null;
 let poller = null;
 
 const views = ["join-view", "wait-view", "drawn-view", "role-view", "seen-view"];
@@ -17,8 +19,10 @@ function showError(code) {
 }
 
 function render() {
+  $("storage-warning").hidden = !token || store.works();
   if (role !== null) {
     $("role").textContent = role ? t().murderer : t().not_murderer;
+    $("countdown").textContent = t().hidden_in(Math.max(0, Math.ceil((hideAt - Date.now()) / 1000)));
     return show("role-view");
   }
   if (!token || !me) return show(token ? null : "join-view");
@@ -30,6 +34,7 @@ function render() {
       $("player-count").textContent = t().players(me.players);
       return show("wait-view");
     case "drawn": return show("drawn-view");
+    case "showing": return show(null); // reveal() is on its way
     default: return show("seen-view");
   }
 }
@@ -37,7 +42,7 @@ function render() {
 function forget() {
   token = null;
   me = null;
-  role = null;
+  stopRole();
   store.set("player", null);
   if (poller) poller.stop();
   render();
@@ -54,12 +59,38 @@ async function refresh() {
   showError(null);
   me = res.data;
   if (me.state !== "waiting") poller.stop();
+  if (me.state === "showing" && role === null) return reveal();
   render();
 }
 
 function startPolling() {
   if (poller) poller.stop();
   poller = poll(refresh, 3000);
+}
+
+async function reveal() {
+  const res = await api("POST", "/api/me/reveal", token);
+  if (!res.ok) {
+    if (res.data.error === "already_seen") me.state = "seen";
+    else showError(res.data.error);
+    return render();
+  }
+  me.state = "seen";
+  role = res.data.murderer;
+  // Counted on this device's clock, so a wrong clock doesn't matter.
+  hideAt = Date.now() + res.data.seconds * 1000;
+  clearInterval(countdown);
+  countdown = setInterval(() => {
+    if (Date.now() >= hideAt) stopRole();
+    render();
+  }, 250);
+  render();
+}
+
+function stopRole() {
+  clearInterval(countdown);
+  countdown = null;
+  role = null;
 }
 
 $("join-form").onsubmit = async (e) => {
@@ -82,27 +113,21 @@ $("leave").onclick = async () => {
   forget();
 };
 
-$("show-role").onclick = async () => {
-  const res = await api("POST", "/api/me/reveal", token);
-  if (!res.ok) {
-    if (res.data.error === "already_seen") me.state = "seen";
-    else showError(res.data.error);
-    return render();
-  }
-  role = res.data.murderer;
-  me.state = "seen";
-  render();
-};
+$("show-role").onclick = reveal;
 
 $("hide-role").onclick = () => {
-  role = null;
+  stopRole();
   render();
+  api("POST", "/api/me/hide", token);
 };
 
 $("new-game").onclick = forget;
 
 const params = new URLSearchParams(location.search);
-if (params.get("code")) $("code").value = params.get("code");
+if (params.get("code")) {
+  $("code").value = params.get("code");
+  if (!token) $("name").focus();
+}
 
 onLanguage = render;
 render();

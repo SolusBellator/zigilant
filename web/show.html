@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex">
+<title>Zigilant</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script src="common.js"></script>
+<script src="show.js" defer></script>
+</head>
+<body>
+<div class="wrap show">
+  <header>
+    <h1 class="wordmark" aria-label="Zigilant">
+      <svg class="z-mark" viewBox="0 0 153 140" aria-hidden="true"><use href="icon.svg#z"/></svg><span aria-hidden="true">igilant</span>
+    </h1>
+    <div class="spacer"></div>
+    <button class="icon-btn" id="lang-de" title="Deutsch" aria-label="Deutsch">
+      <svg class="flag" viewBox="0 0 5 3"><rect width="5" height="1" y="0" fill="#000"/><rect width="5" height="1" y="1" fill="#DD0000"/><rect width="5" height="1" y="2" fill="#FFCE00"/></svg>
+    </button>
+    <button class="icon-btn" id="lang-en" title="English" aria-label="English">
+      <svg class="flag" viewBox="0 0 60 30"><clipPath id="uk-s"><path d="M0,0 v30 h60 v-30 z"/></clipPath><clipPath id="uk-t"><path d="M30,15 h30 v15 z v15 h-30 z h-30 v-15 z v-15 h30 z"/></clipPath><g clip-path="url(#uk-s)"><path d="M0,0 v30 h60 v-30 z" fill="#012169"/><path d="M0,0 L60,30 M60,0 L0,30" stroke="#fff" stroke-width="6"/><path d="M0,0 L60,30 M60,0 L0,30" clip-path="url(#uk-t)" stroke="#C8102E" stroke-width="4"/><path d="M30,0 v30 M0,15 h60" stroke="#fff" stroke-width="10"/><path d="M30,0 v30 M0,15 h60" stroke="#C8102E" stroke-width="6"/></g></svg>
+    </button>
+    <button class="icon-btn" id="theme">
+      <svg class="theme" viewBox="0 0 24 24" id="theme-icon"></svg>
+    </button>
+  </header>
+
+  <main>
+    <div class="message" id="error" hidden></div>
+
+    <section class="panel" id="join-info" hidden>
+      <h2 id="title"></h2>
+      <div class="show-grid">
+        <div>
+          <p class="step"><span data-i18n="show_open"></span> <strong id="host"></strong></p>
+          <p class="step" data-i18n="show_enter"></p>
+          <div class="code-huge" id="code"></div>
+        </div>
+        <figure class="qr">
+          <img id="qr" alt="">
+          <figcaption data-i18n="show_scan"></figcaption>
+        </figure>
+      </div>
+      <p class="count" id="count"></p>
+    </section>
+
+    <section class="panel" id="drawn-info" hidden>
+      <h2 id="drawn-title"></h2>
+      <p class="big-text" data-i18n="drawn_title"></p>
+      <p class="step" data-i18n="show_drawn"></p>
+    </section>
+  </main>
+</div>
+</body>
+</html>

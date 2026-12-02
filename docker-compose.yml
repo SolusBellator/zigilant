@@ -1,7 +1,6 @@
 services:
   zigilant:
-    # ghcr.io/<owner>/zigilant:latest, filled in once the repository exists
-    image: ""
+    image: ghcr.io/solusbellator/zigilant:latest
     restart: unless-stopped
     ports:
       - "8080:8080"

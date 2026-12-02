@@ -1,6 +1,15 @@
 "use strict";
 
 const store = {
+  works() {
+    try {
+      localStorage.setItem("zigilant.test", "1");
+      localStorage.removeItem("zigilant.test");
+      return true;
+    } catch {
+      return false;
+    }
+  },
   get(key) { try { return localStorage.getItem("zigilant." + key); } catch { return null; } },
   set(key, value) {
     try {
@@ -23,30 +32,38 @@ const T = {
   de: {
     theme_dark: "Dunkles Design", theme_light: "Helles Design",
     join_title: "Mitspielen", code: "Raumcode", name: "Dein Name", name_hint: "So erkennt dich die Spielleitung.",
+    private_hint: "Benutze kein privates Fenster, sonst kommst du später nicht mehr ins Spiel zurück.",
     join: "Beitreten",
+    storage_warning: "Dein Browser speichert nichts. Schließ diesen Tab nicht, sonst kommst du nicht mehr ins Spiel zurück.",
     hello: (name) => `Hallo ${name}!`,
     players: (n) => n === 1 ? "1 Person ist dabei." : `${n} Personen sind dabei.`,
     wait: "Warte, bis die Spielleitung auslost. Lass diese Seite offen: Deine Rolle kannst du nur auf diesem Gerät sehen.",
     leave: "Austreten",
     leave_confirm: "Wirklich austreten?",
     drawn_title: "Es wurde ausgelost!",
-    drawn_text: "Deine Rolle wird nur ein einziges Mal angezeigt. Pass auf, dass niemand auf deinen Bildschirm schaut.",
+    drawn_text: "Deine Rolle wird nur ein einziges Mal angezeigt, für 30 Sekunden. Schau sie dir an, wenn niemand auf deinen Bildschirm sehen kann.",
     show_role: "Meine Rolle anzeigen",
     you_are: "Du bist",
     murderer: "ein Mörder.", not_murderer: "kein Mörder.",
     role_once: "Merk es dir gut: Die Rolle wird nicht noch einmal angezeigt.",
+    hidden_in: (s) => s === 1 ? "Wird in 1 Sekunde verborgen." : `Wird in ${s} Sekunden verborgen.`,
     hide: "Verbergen",
     seen_title: "Deine Rolle wurde schon angezeigt.",
     seen_text: "Sie kann nicht noch einmal angezeigt werden. Viel Spaß beim Spiel!",
     new_game: "Neues Spiel beitreten",
     gone: "Du bist nicht mehr in diesem Spiel.",
 
+    show_title: "Mitspielen!", show_open: "Öffne", show_enter: "und gib diesen Code ein:",
+    show_scan: "oder scanne diesen QR-Code",
+    show_drawn: "Schaut euch eure Rolle an, wenn niemand auf euren Bildschirm sehen kann.",
+    open_show: "Beitrittsseite öffnen",
+    open_show_hint: "Diese Seite kannst du allen zeigen, z. B. mit einem Beamer. Die Spielleitung hier bitte nie zeigen.",
+
     admin_games: "Deine Spiele", admin_none: "Noch keine Spiele auf diesem Gerät.",
     create_title: "Neues Spiel", game_title: "Name des Spiels", optional: "optional",
     password: "Passwort", create: "Spiel erstellen",
     admin_link_title: "Link zur Spielleitung",
     admin_link: "Nur mit diesem Link kommst du wieder in die Spielleitung. Er ist auf diesem Gerät gespeichert. Zeig ihn niemandem, der mitspielt.",
-    join_at: "Beitreten unter",
     no_players: "Noch niemand ist beigetreten.",
     remove: "Entfernen", remove_confirm: (name) => `${name} entfernen?`,
     count: "Anzahl Mörder",
@@ -82,30 +99,38 @@ const T = {
   en: {
     theme_dark: "Dark theme", theme_light: "Light theme",
     join_title: "Join the game", code: "Room code", name: "Your name", name_hint: "So the game master knows who you are.",
+    private_hint: "Don't use a private window, or you won't get back into the game later.",
     join: "Join",
+    storage_warning: "Your browser doesn't save anything. Don't close this tab, or you won't get back into the game.",
     hello: (name) => `Hi ${name}!`,
     players: (n) => n === 1 ? "1 person has joined." : `${n} people have joined.`,
     wait: "Wait until the game master starts the draw. Keep this page open: you can only see your role on this device.",
     leave: "Leave",
     leave_confirm: "Really leave the game?",
     drawn_title: "The draw is done!",
-    drawn_text: "Your role is shown only once. Make sure nobody can see your screen.",
+    drawn_text: "Your role is shown only once, for 30 seconds. Look at it when nobody can see your screen.",
     show_role: "Show my role",
     you_are: "You are",
     murderer: "a murderer.", not_murderer: "not a murderer.",
     role_once: "Remember it well: your role will not be shown again.",
+    hidden_in: (s) => s === 1 ? "Hidden in 1 second." : `Hidden in ${s} seconds.`,
     hide: "Hide",
     seen_title: "Your role has already been shown.",
     seen_text: "It can't be shown again. Have fun playing!",
     new_game: "Join a new game",
     gone: "You are no longer in this game.",
 
+    show_title: "Join the game!", show_open: "Open", show_enter: "and enter this code:",
+    show_scan: "or scan this QR code",
+    show_drawn: "Look at your role when nobody can see your screen.",
+    open_show: "Open join page",
+    open_show_hint: "You can show this page to everyone, e.g. on a projector. Never show this game master view.",
+
     admin_games: "Your games", admin_none: "No games on this device yet.",
     create_title: "New game", game_title: "Name of the game", optional: "optional",
     password: "Password", create: "Create game",
     admin_link_title: "Game master link",
     admin_link: "This link is the only way back into the game master view. It is saved on this device. Don't show it to anyone who plays.",
-    join_at: "Join at",
     no_players: "Nobody has joined yet.",
     remove: "Remove", remove_confirm: (name) => `Remove ${name}?`,
     count: "Number of murderers",

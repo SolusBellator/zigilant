@@ -47,15 +47,17 @@ const App = struct {
 
     fn respond(app: *App, arena: Allocator, request: *std.http.Server.Request) !void {
         const target = request.head.target;
-        const path = target[0 .. std.mem.findScalar(u8, target, '?') orelse target.len];
+        const q = std.mem.findScalar(u8, target, '?');
+        const path = target[0 .. q orelse target.len];
         if (std.mem.startsWith(u8, path, "/api/")) {
-            try app.respondApi(arena, request, try arena.dupe(u8, path));
+            const query = if (q) |i| target[i + 1 ..] else "";
+            try app.respondApi(arena, request, try arena.dupe(u8, path), try arena.dupe(u8, query));
         } else {
             try app.respondFile(arena, request, path);
         }
     }
 
-    fn respondApi(app: *App, arena: Allocator, request: *std.http.Server.Request, path: []const u8) !void {
+    fn respondApi(app: *App, arena: Allocator, request: *std.http.Server.Request, path: []const u8, query: []const u8) !void {
         // The head's strings are gone once the body is read.
         var token: ?[]const u8 = null;
         var headers = request.iterateHeaders();
@@ -68,7 +70,8 @@ const App = struct {
         const method = request.head.method;
 
         var body: []const u8 = "";
-        if (method == .POST) {
+        const has_body = request.head.content_length != null or request.head.transfer_encoding == .chunked;
+        if (method == .POST and has_body) {
             if ((request.head.content_length orelse 0) > api.max_body) {
                 return sendJson(request, .payload_too_large, "{\"error\":\"too_large\"}");
             }
@@ -86,19 +89,23 @@ const App = struct {
             const response = try api.handle(arena, &app.store, app.config, .{
                 .method = method,
                 .path = path,
+                .query = query,
                 .token = token,
                 .body = body,
+                .now = Io.Clock.real.now(app.io).toSeconds(),
             });
             if (response.changed) app.save(arena);
             break :response response;
         };
-        try sendJson(request, response.status, response.body);
+        try send(request, response.status, response.content_type, response.body);
     }
 
     fn respondFile(app: *App, arena: Allocator, request: *std.http.Server.Request, path: []const u8) !void {
         const pages = std.StaticStringMap([]const u8).initComptime(.{
             .{ "/", "index.html" },
             .{ "/admin", "admin.html" },
+            .{ "/show", "show.html" },
+            .{ "/show.js", "show.js" },
             .{ "/style.css", "style.css" },
             .{ "/common.js", "common.js" },
             .{ "/player.js", "player.js" },

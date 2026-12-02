@@ -52,8 +52,8 @@ function renderStart() {
 
 function renderGame() {
   $("game-title").textContent = game.title || formatCode(game.code);
-  $("join-url").textContent = location.host;
   $("code").textContent = formatCode(game.code);
+  $("show-link").href = "show?code=" + game.code;
   $("admin-link").href = location.href;
   $("admin-link").textContent = location.href;
 

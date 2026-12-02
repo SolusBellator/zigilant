@@ -10,6 +10,9 @@ pub const max_players = 300;
 pub const max_name_len = 40;
 pub const max_title_len = 60;
 pub const code_len = 6;
+/// How long a role can be shown again after it was first shown, in case
+/// the screen locks or the browser reloads the page.
+pub const show_seconds = 30;
 
 pub const Code = [code_len]u8;
 pub const Token = [32]u8;
@@ -20,6 +23,17 @@ pub const Player = struct {
     token: Token,
     murderer: bool = false,
     seen: bool = false,
+    /// When the role was first shown, in seconds; 0 once it was hidden.
+    seen_at: i64 = 0,
+
+    pub fn showing(p: Player, now: i64) bool {
+        return p.seen and p.seen_at != 0 and now >= p.seen_at and now - p.seen_at < show_seconds;
+    }
+
+    /// Seconds left until the role is hidden for good.
+    pub fn secondsLeft(p: Player, now: i64) i64 {
+        return if (p.showing(now)) show_seconds - (now - p.seen_at) else 0;
+    }
 };
 
 pub const Game = struct {
@@ -199,11 +213,19 @@ pub fn pick(store: *Store, game: *Game, ids: []const u32) Error!void {
 }
 
 /// A role is shown only once, so nobody can prove their innocence later.
-pub fn reveal(game: *Game, p: *Player) Error!bool {
+pub fn reveal(game: *Game, p: *Player, now: i64) Error!bool {
     if (!game.drawn) return error.NotDrawn;
-    if (p.seen) return error.AlreadySeen;
-    p.seen = true;
+    if (!p.seen) {
+        p.seen = true;
+        p.seen_at = now;
+    } else if (!p.showing(now)) {
+        return error.AlreadySeen;
+    }
     return p.murderer;
+}
+
+pub fn hide(p: *Player) void {
+    p.seen_at = 0;
 }
 
 fn newToken(store: *Store) Token {
@@ -240,6 +262,7 @@ const SavedPlayer = struct {
     token: []const u8,
     murderer: bool,
     seen: bool,
+    seen_at: i64 = 0,
 };
 
 const SavedGame = struct {
@@ -260,7 +283,7 @@ pub fn toJson(store: *const Store, arena: Allocator) Allocator.Error![]u8 {
     for (games, store.games.items) |*s, game| {
         const players = try arena.alloc(SavedPlayer, game.players.items.len);
         for (players, game.players.items) |*sp, *p| {
-            sp.* = .{ .id = p.id, .name = p.name, .token = &p.token, .murderer = p.murderer, .seen = p.seen };
+            sp.* = .{ .id = p.id, .name = p.name, .token = &p.token, .murderer = p.murderer, .seen = p.seen, .seen_at = p.seen_at };
         }
         s.* = .{
             .code = &game.code,
@@ -315,6 +338,7 @@ pub fn loadJson(store: *Store, json: []const u8) LoadError!void {
                 .token = sp.token[0..@sizeOf(Token)].*,
                 .murderer = sp.murderer,
                 .seen = sp.seen,
+                .seen_at = sp.seen_at,
             }) catch |e| {
                 store.gpa.free(name);
                 return e;
@@ -434,10 +458,30 @@ test "a role is shown only once" {
     try addPlayers(&store, game, &.{ "A", "B" });
     const a = game.player(1).?;
 
-    try testing.expectError(error.NotDrawn, reveal(game, a));
+    const t0 = 1_800_000_000;
+    try testing.expectError(error.NotDrawn, reveal(game, a, t0));
     try store.pick(game, &.{1});
-    try testing.expect(try reveal(game, a));
-    try testing.expectError(error.AlreadySeen, reveal(game, a));
+    try testing.expect(try reveal(game, a, t0));
+    // Again within the window, e.g. after the browser reloaded the page.
+    try testing.expect(try reveal(game, a, t0 + show_seconds - 1));
+    try testing.expectEqual(1, a.secondsLeft(t0 + show_seconds - 1));
+    try testing.expectError(error.AlreadySeen, reveal(game, a, t0 + show_seconds));
+}
+
+test "hiding a role ends the window" {
+    var prng: std.Random.DefaultPrng = undefined;
+    var store = testStore(&prng);
+    defer store.deinit();
+    const game = try store.createGame("");
+    try addPlayers(&store, game, &.{ "A", "B" });
+    try store.draw(game, 1);
+    const a = game.player(1).?;
+
+    const t0 = 1_800_000_000;
+    _ = try reveal(game, a, t0);
+    hide(a);
+    try testing.expect(a.seen);
+    try testing.expectError(error.AlreadySeen, reveal(game, a, t0 + 1));
 }
 
 test "removing a player keeps the other ids" {
@@ -461,7 +505,7 @@ test "save and load" {
     try addPlayers(&store, game, &.{ "Anna", "Ben", "Clara" });
     try store.removePlayer(game, 1);
     try store.draw(game, 1);
-    _ = try reveal(game, game.player(2).?);
+    _ = try reveal(game, game.player(2).?, 1_800_000_000);
     _ = try store.createGame("");
 
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
@@ -477,6 +521,7 @@ test "save and load" {
     const g = loaded.gameByCode(&game.code).?;
     try testing.expectEqual(4, g.next_id);
     try testing.expect(g.player(2).?.seen);
+    try testing.expectEqual(1_800_000_000, g.player(2).?.seen_at);
 
     try testing.expectError(error.InvalidSaveFile, loaded.loadJson("{"));
     try testing.expectError(error.InvalidSaveFile, loaded.loadJson(

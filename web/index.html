@@ -43,8 +43,11 @@
           <small data-i18n="name_hint"></small>
         </label>
         <button class="primary" type="submit" data-i18n="join"></button>
+        <small class="muted" data-i18n="private_hint"></small>
       </form>
     </section>
+
+    <p class="message" id="storage-warning" data-i18n="storage_warning" hidden></p>
 
     <section class="panel" id="wait-view" hidden>
       <h2 id="hello"></h2>
@@ -64,6 +67,7 @@
       <span data-i18n="you_are"></span>
       <strong id="role"></strong>
       <p class="muted" data-i18n="role_once"></p>
+      <p class="muted" id="countdown"></p>
       <button class="primary" id="hide-role" type="button" data-i18n="hide"></button>
     </section>
 
