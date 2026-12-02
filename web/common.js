@@ -1,0 +1,229 @@
+"use strict";
+
+const store = {
+  get(key) { try { return localStorage.getItem("zigilant." + key); } catch { return null; } },
+  set(key, value) {
+    try {
+      if (value == null) localStorage.removeItem("zigilant." + key);
+      else localStorage.setItem("zigilant." + key, value);
+    } catch {}
+  },
+};
+
+// Set before the first paint (this script is loaded in <head>).
+let theme = store.get("theme");
+if (theme !== "dark" && theme !== "light") {
+  theme = window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+document.documentElement.dataset.theme = theme;
+
+let lang = store.get("lang") === "en" ? "en" : "de";
+
+const T = {
+  de: {
+    theme_dark: "Dunkles Design", theme_light: "Helles Design",
+    join_title: "Mitspielen", code: "Raumcode", name: "Dein Name", name_hint: "So erkennt dich die Spielleitung.",
+    join: "Beitreten",
+    hello: (name) => `Hallo ${name}!`,
+    players: (n) => n === 1 ? "1 Person ist dabei." : `${n} Personen sind dabei.`,
+    wait: "Warte, bis die Spielleitung auslost. Lass diese Seite offen: Deine Rolle kannst du nur auf diesem Gerät sehen.",
+    leave: "Austreten",
+    leave_confirm: "Wirklich austreten?",
+    drawn_title: "Es wurde ausgelost!",
+    drawn_text: "Deine Rolle wird nur ein einziges Mal angezeigt. Pass auf, dass niemand auf deinen Bildschirm schaut.",
+    show_role: "Meine Rolle anzeigen",
+    you_are: "Du bist",
+    murderer: "ein Mörder.", not_murderer: "kein Mörder.",
+    role_once: "Merk es dir gut: Die Rolle wird nicht noch einmal angezeigt.",
+    hide: "Verbergen",
+    seen_title: "Deine Rolle wurde schon angezeigt.",
+    seen_text: "Sie kann nicht noch einmal angezeigt werden. Viel Spaß beim Spiel!",
+    new_game: "Neues Spiel beitreten",
+    gone: "Du bist nicht mehr in diesem Spiel.",
+
+    admin_games: "Deine Spiele", admin_none: "Noch keine Spiele auf diesem Gerät.",
+    create_title: "Neues Spiel", game_title: "Name des Spiels", optional: "optional",
+    password: "Passwort", create: "Spiel erstellen",
+    admin_link_title: "Link zur Spielleitung",
+    admin_link: "Nur mit diesem Link kommst du wieder in die Spielleitung. Er ist auf diesem Gerät gespeichert. Zeig ihn niemandem, der mitspielt.",
+    join_at: "Beitreten unter",
+    no_players: "Noch niemand ist beigetreten.",
+    remove: "Entfernen", remove_confirm: (name) => `${name} entfernen?`,
+    count: "Anzahl Mörder",
+    draw: "Auslosen",
+    draw_confirm: (n) => `${n === 1 ? "1 Mörder" : n + " Mörder"} auslosen? Danach kann niemand mehr beitreten.`,
+    pick_mode: "Selbst auswählen",
+    pick_cancel: "Doch auslosen",
+    pick: "Auswahl übernehmen",
+    pick_confirm: (n) => `${n === 1 ? "1 Mörder" : n + " Mörder"} festlegen? Danach kann niemand mehr beitreten.`,
+    drawn_admin: "Ausgelost. Niemand kann mehr beitreten.",
+    seen_count: (s, n) => `${s} von ${n} haben ihre Rolle angesehen.`,
+    show_murderers: "Mörder anzeigen", hide_murderers: "Mörder verbergen",
+    murderer_tag: "Mörder", seen: "angesehen",
+    back: "Alle Spiele",
+    delete: "Spiel löschen", delete_confirm: "Spiel endgültig löschen?",
+    forget: "Vergessen",
+
+    errors: {
+      network: "Keine Verbindung zum Server.",
+      no_such_game: "Kein Spiel mit diesem Code.",
+      name_taken: "Dieser Name ist schon vergeben. Hänge z. B. den ersten Buchstaben deines Nachnamens an.",
+      name_invalid: "Bitte gib einen Namen mit höchstens 40 Zeichen ein.",
+      title_invalid: "Der Name des Spiels ist zu lang.",
+      game_full: "Das Spiel ist voll.",
+      already_drawn: "Es wurde schon ausgelost.",
+      bad_count: "Es muss mindestens einen Mörder und mindestens eine andere Person geben.",
+      wrong_password: "Falsches Passwort.",
+      too_many_games: "Auf dem Server gibt es schon zu viele Spiele.",
+      unknown_token: "Dieses Spiel gibt es nicht mehr.",
+      other: "Etwas ist schiefgegangen.",
+    },
+  },
+  en: {
+    theme_dark: "Dark theme", theme_light: "Light theme",
+    join_title: "Join the game", code: "Room code", name: "Your name", name_hint: "So the game master knows who you are.",
+    join: "Join",
+    hello: (name) => `Hi ${name}!`,
+    players: (n) => n === 1 ? "1 person has joined." : `${n} people have joined.`,
+    wait: "Wait until the game master starts the draw. Keep this page open: you can only see your role on this device.",
+    leave: "Leave",
+    leave_confirm: "Really leave the game?",
+    drawn_title: "The draw is done!",
+    drawn_text: "Your role is shown only once. Make sure nobody can see your screen.",
+    show_role: "Show my role",
+    you_are: "You are",
+    murderer: "a murderer.", not_murderer: "not a murderer.",
+    role_once: "Remember it well: your role will not be shown again.",
+    hide: "Hide",
+    seen_title: "Your role has already been shown.",
+    seen_text: "It can't be shown again. Have fun playing!",
+    new_game: "Join a new game",
+    gone: "You are no longer in this game.",
+
+    admin_games: "Your games", admin_none: "No games on this device yet.",
+    create_title: "New game", game_title: "Name of the game", optional: "optional",
+    password: "Password", create: "Create game",
+    admin_link_title: "Game master link",
+    admin_link: "This link is the only way back into the game master view. It is saved on this device. Don't show it to anyone who plays.",
+    join_at: "Join at",
+    no_players: "Nobody has joined yet.",
+    remove: "Remove", remove_confirm: (name) => `Remove ${name}?`,
+    count: "Number of murderers",
+    draw: "Draw",
+    draw_confirm: (n) => `Draw ${n === 1 ? "1 murderer" : n + " murderers"}? Nobody can join afterwards.`,
+    pick_mode: "Choose myself",
+    pick_cancel: "Draw instead",
+    pick: "Use selection",
+    pick_confirm: (n) => `Make ${n === 1 ? "this person the murderer" : "these " + n + " people murderers"}? Nobody can join afterwards.`,
+    drawn_admin: "Drawn. Nobody can join any more.",
+    seen_count: (s, n) => `${s} of ${n} have looked at their role.`,
+    show_murderers: "Show murderers", hide_murderers: "Hide murderers",
+    murderer_tag: "Murderer", seen: "seen",
+    back: "All games",
+    delete: "Delete game", delete_confirm: "Delete this game for good?",
+    forget: "Forget",
+
+    errors: {
+      network: "Can't reach the server.",
+      no_such_game: "There is no game with this code.",
+      name_taken: "This name is taken. Add the first letter of your last name, for example.",
+      name_invalid: "Please enter a name of at most 40 characters.",
+      title_invalid: "The name of the game is too long.",
+      game_full: "The game is full.",
+      already_drawn: "The draw has already happened.",
+      bad_count: "There must be at least one murderer and at least one other person.",
+      wrong_password: "Wrong password.",
+      too_many_games: "There are too many games on the server.",
+      unknown_token: "This game no longer exists.",
+      other: "Something went wrong.",
+    },
+  },
+};
+
+const t = () => T[lang];
+const $ = (id) => document.getElementById(id);
+
+function h(tag, attrs, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (v !== false && v != null) el.setAttribute(k, v);
+  }
+  for (const c of children.flat(Infinity)) if (c != null && c !== false) el.append(c instanceof Node ? c : String(c));
+  return el;
+}
+
+function errorText(code) {
+  return t().errors[code] || t().errors.other;
+}
+
+/** Resolves to { ok, status, data }; data.error holds the error code. */
+async function api(method, path, token, body) {
+  const headers = {};
+  if (token) headers.Authorization = "Bearer " + token;
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  try {
+    const res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    let data = {};
+    try { data = await res.json(); } catch {}
+    if (!res.ok && !data.error) data.error = "other";
+    return { ok: res.ok, status: res.status, data };
+  } catch {
+    return { ok: false, status: 0, data: { error: "network" } };
+  }
+}
+
+function formatCode(code) {
+  return code.slice(0, 3) + " " + code.slice(3);
+}
+
+/** Calls `fn` now and then every few seconds while the page is visible. */
+function poll(fn, ms) {
+  let timer = null;
+  let stopped = false;
+  const tick = async () => {
+    clearTimeout(timer);
+    await fn();
+    if (!stopped && !document.hidden) timer = setTimeout(tick, ms);
+  };
+  const onVisible = () => { if (!stopped && !document.hidden) tick(); };
+  document.addEventListener("visibilitychange", onVisible);
+  tick();
+  return {
+    stop() {
+      stopped = true;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    },
+    now: tick,
+  };
+}
+
+let onLanguage = () => {};
+
+function applyLanguage() {
+  document.documentElement.lang = lang;
+  for (const el of document.querySelectorAll("[data-i18n]")) el.textContent = t()[el.dataset.i18n];
+  $("lang-de").setAttribute("aria-pressed", lang === "de");
+  $("lang-en").setAttribute("aria-pressed", lang === "en");
+  applyTheme();
+  onLanguage();
+}
+
+function applyTheme() {
+  document.documentElement.dataset.theme = theme;
+  const dark = theme === "dark";
+  $("theme").title = dark ? t().theme_light : t().theme_dark;
+  $("theme").setAttribute("aria-label", $("theme").title);
+  $("theme-icon").innerHTML = dark
+    ? '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>'
+    : '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>';
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  $("lang-de").onclick = () => { lang = "de"; store.set("lang", lang); applyLanguage(); };
+  $("lang-en").onclick = () => { lang = "en"; store.set("lang", lang); applyLanguage(); };
+  $("theme").onclick = () => { theme = theme === "dark" ? "light" : "dark"; store.set("theme", theme); applyTheme(); };
+  applyLanguage();
+});

@@ -1,0 +1,15 @@
+# Build output and cache
+zig-out/
+.zig-cache/
+zig-cache/
+dist/
+
+# Saved games (names of players) and the server password
+data/
+.env
+
+# Editor and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

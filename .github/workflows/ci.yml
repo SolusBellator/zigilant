@@ -1,0 +1,132 @@
+# Tests every push and pull request. When the version in build.zig.zon has
+# no release yet, a push to master also publishes the Docker image
+# (ghcr.io/<owner>/zigilant:<version> and :latest) and tags the release.
+#
+# To release: bump .version in build.zig.zon and push to master.
+
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Check version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      new: ${{ steps.release.outputs.new }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: build.zig.zon
+          sparse-checkout-cone-mode: false
+
+      - name: Read version from build.zig.zon
+        id: version
+        run: |
+          version=$(sed -n 's/^[[:space:]]*\.version = "\(.*\)",.*/\1/p' build.zig.zon)
+          if [ -z "$version" ]; then echo "No .version in build.zig.zon" >&2; exit 1; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Is there a release for this version yet?
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Installs the Zig version from minimum_zig_version in build.zig.zon.
+      - uses: mlugg/setup-zig@v2
+
+      - name: Check formatting
+        run: zig fmt --check src build.zig build.zig.zon
+
+      - name: Test
+        run: zig build test --summary all
+
+  image:
+    name: Docker image
+    needs: [check, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      PUBLISH: ${{ needs.check.outputs.new == 'true' && github.ref == 'refs/heads/master' && github.event_name != 'pull_request' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: mlugg/setup-zig@v2
+
+      - name: Build the server for Linux
+        run: |
+          set -euo pipefail
+          zig build -Dtarget=x86_64-linux-musl -Doptimize=ReleaseSafe -Dstrip=true -p dist/amd64
+          zig build -Dtarget=aarch64-linux-musl -Doptimize=ReleaseSafe -Dstrip=true -p dist/arm64
+
+      - name: Image name
+        id: image
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/zigilant" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        if: env.PUBLISH == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: ${{ env.PUBLISH == 'true' }}
+          tags: |
+            ${{ steps.image.outputs.name }}:${{ env.VERSION }}
+            ${{ steps.image.outputs.name }}:latest
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ env.VERSION }}
+
+  release:
+    name: Release
+    needs: [check, image]
+    if: needs.check.outputs.new == 'true' && github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create tag and release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          gh release create "v$VERSION" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Zigilant $VERSION" \
+            --generate-notes

@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex">
+<title>Zigilant</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script src="common.js"></script>
+<script src="player.js" defer></script>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1 class="wordmark" aria-label="Zigilant">
+      <svg class="z-mark" viewBox="0 0 153 140" aria-hidden="true"><use href="icon.svg#z"/></svg><span aria-hidden="true">igilant</span>
+    </h1>
+    <div class="spacer"></div>
+    <button class="icon-btn" id="lang-de" title="Deutsch" aria-label="Deutsch">
+      <svg class="flag" viewBox="0 0 5 3"><rect width="5" height="1" y="0" fill="#000"/><rect width="5" height="1" y="1" fill="#DD0000"/><rect width="5" height="1" y="2" fill="#FFCE00"/></svg>
+    </button>
+    <button class="icon-btn" id="lang-en" title="English" aria-label="English">
+      <svg class="flag" viewBox="0 0 60 30"><clipPath id="uk-s"><path d="M0,0 v30 h60 v-30 z"/></clipPath><clipPath id="uk-t"><path d="M30,15 h30 v15 z v15 h-30 z h-30 v-15 z v-15 h30 z"/></clipPath><g clip-path="url(#uk-s)"><path d="M0,0 v30 h60 v-30 z" fill="#012169"/><path d="M0,0 L60,30 M60,0 L0,30" stroke="#fff" stroke-width="6"/><path d="M0,0 L60,30 M60,0 L0,30" clip-path="url(#uk-t)" stroke="#C8102E" stroke-width="4"/><path d="M30,0 v30 M0,15 h60" stroke="#fff" stroke-width="10"/><path d="M30,0 v30 M0,15 h60" stroke="#C8102E" stroke-width="6"/></g></svg>
+    </button>
+    <button class="icon-btn" id="theme">
+      <svg class="theme" viewBox="0 0 24 24" id="theme-icon"></svg>
+    </button>
+  </header>
+
+  <main>
+    <div class="message" id="error" hidden></div>
+
+    <section class="panel" id="join-view" hidden>
+      <h2 data-i18n="join_title"></h2>
+      <form id="join-form">
+        <label><span data-i18n="code"></span>
+          <input type="text" class="code" id="code" inputmode="numeric" autocomplete="off" maxlength="7" required>
+        </label>
+        <label><span data-i18n="name"></span>
+          <input type="text" id="name" autocomplete="given-name" maxlength="40" required>
+          <small data-i18n="name_hint"></small>
+        </label>
+        <button class="primary" type="submit" data-i18n="join"></button>
+      </form>
+    </section>
+
+    <section class="panel" id="wait-view" hidden>
+      <h2 id="hello"></h2>
+      <p class="muted" id="game-title"></p>
+      <p id="player-count"></p>
+      <p class="note" data-i18n="wait"></p>
+      <button class="secondary danger" id="leave" type="button" data-i18n="leave"></button>
+    </section>
+
+    <section class="panel" id="drawn-view" hidden>
+      <h2 data-i18n="drawn_title"></h2>
+      <p class="note" data-i18n="drawn_text"></p>
+      <button class="primary" id="show-role" type="button" data-i18n="show_role"></button>
+    </section>
+
+    <section class="panel role" id="role-view" hidden>
+      <span data-i18n="you_are"></span>
+      <strong id="role"></strong>
+      <p class="muted" data-i18n="role_once"></p>
+      <button class="primary" id="hide-role" type="button" data-i18n="hide"></button>
+    </section>
+
+    <section class="panel" id="seen-view" hidden>
+      <h2 data-i18n="seen_title"></h2>
+      <p data-i18n="seen_text"></p>
+      <button class="link-btn" id="new-game" type="button" data-i18n="new_game"></button>
+    </section>
+  </main>
+
+  <footer>Zigilant __VERSION__ · © 2026 Tom J. Schneider</footer>
+</div>
+</body>
+</html>
