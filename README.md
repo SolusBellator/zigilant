@@ -10,7 +10,7 @@ Draws the murderers for the camp murder game, fairly and in secret.
 4. Every player can look at their role once, for 30 seconds, on the device they joined with.
    After that it is gone, so nobody can prove they are innocent.
 
-The game master sees who the murderers are and hands out the coin. When a murderer is caught,
+The game master sees who the murderers are and gives them their item. When a murderer is caught,
 "New round" keeps everyone in the game, opens it for latecomers and allows a new draw.
 
 Games are deleted, with all names, 12 days after anyone last used them.
@@ -58,7 +58,8 @@ Settings (environment variables, e.g. in `.env`):
 | `ZIGILANT_DATA`                 | `data/games.json` | where games are saved (`/data` in Docker) |
 | `ZIGILANT_WEB`                  | `web`             | folder with the web pages                 |
 
-Games are saved after every change, so a restart loses nothing.
+Games are saved after every change, so a restart loses no games; game masters have to log in
+again.
 
 ## Development
 
@@ -69,10 +70,18 @@ ZIGILANT_SUPER_ADMIN_PASSWORD=test zig build run    # http://localhost:8080
 zig build test
 ```
 
-`docker compose up -d --build` builds the image from the source, so it always runs the
-current state. The Dockerfile fetches the Zig version from `minimum_zig_version` from the
-community mirrors and checks its signature; the first build takes a few minutes, later ones
-reuse it.
+To run your own build in Docker instead of the published image, add a
+`docker-compose.override.yml`:
+
+```yaml
+services:
+  zigilant:
+    build: .
+```
+
+`docker compose up -d --build` then builds the image from the source. The Dockerfile fetches
+the Zig version from `minimum_zig_version` from the community mirrors and checks its
+signature, so the first build takes a few minutes.
 
 ## License
 

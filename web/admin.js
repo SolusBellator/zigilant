@@ -11,7 +11,7 @@ const tab = {
   },
 };
 
-// Games used to be remembered in the browser; that list is gone for good.
+// Early versions kept a list of games here.
 store.set("admin", null);
 
 let session = tab.get();
@@ -168,7 +168,7 @@ function renderGame() {
   $("print-row").hidden = !players.some((p) => p.personal);
   $("remove-box").hidden = game.drawn || mode !== "remove";
 
-  // Drawing, new rounds and deleting: the super admin only.
+  // Drawing, new rounds and deleting: the owner and the super admin.
   const drawing = !game.drawn && mode !== "remove";
   $("draw-box").hidden = !drawing || !game.own;
   $("draw-note").hidden = !drawing || game.own;

@@ -361,8 +361,7 @@ function poll(fn) {
       const started = Date.now();
       const ok = (await fn()) !== false;
       if (stopped) break;
-      // A busy server answers at once instead of holding the request; at
-      // most one request a second keeps all pages from hammering it then.
+      // A busy server answers at once instead of waiting; then ask once a second.
       const pause = ok ? 1000 - (Date.now() - started) : 3000;
       if (pause > 0) await new Promise((done) => setTimeout(done, pause));
     }

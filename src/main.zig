@@ -305,9 +305,8 @@ fn sendJson(request: *std.http.Server.Request, status: std.http.Status, body: []
     try send(request, status, "application/json; charset=utf-8", body);
 }
 
-/// For Docker's health check, which can't use curl in an image built from
-/// scratch: does the local server answer a plain request? A server that
-/// hangs is caught by Docker's own timeout for the check.
+/// For Docker's health check, as the image has no curl. A server that hangs
+/// is caught by Docker's own timeout.
 fn healthy(io: Io, init: std.process.Init) bool {
     const port = std.fmt.parseInt(u16, env(init, "ZIGILANT_PORT") orelse "8080", 10) catch return false;
     const address = Io.net.IpAddress.parse("127.0.0.1", port) catch return false;

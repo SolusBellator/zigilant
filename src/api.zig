@@ -363,8 +363,7 @@ const Context = struct {
         return ctx.changed(game);
     }
 
-    /// `ids`: players chosen by hand; the rest of `count` is drawn.
-    /// `ids`: players to make murderers for sure; kept until the draw.
+    /// `ids`: players who become murderers for sure; kept until the draw.
     fn choose(ctx: *Context, game: *Store.Game) !Response {
         const body = ctx.parse(struct { ids: []const u32 }) orelse return badRequest(ctx.arena);
         Store.choose(game, body.ids) catch |e| return storeError(ctx.arena, e);
@@ -479,8 +478,7 @@ const Context = struct {
         const now = ctx.req.now;
         const first = !p.seen;
         const murderer = Store.reveal(ctx.seat.game, p, now) catch |e| return storeError(ctx.arena, e);
-        // Both answers have the same length: HTTPS hides the content, not
-        // the size, so true/false would tell the role to anyone on the Wi-Fi.
+        // The same length for both roles: HTTPS hides the content, not the size.
         return ok(ctx.arena, .{
             .role = if (murderer) "murderer" else "innocent",
             .seconds = p.secondsLeft(now),
@@ -872,7 +870,7 @@ test "what game masters and the super admin may do" {
     try expectActions(&t, super, own, .ok);
     try expectActions(&t, super, camp, .ok);
 
-    // Game masters see the murderers, to hand out the coin.
+    // Game masters see the murderers, to hand out the item.
     _ = try t.call(.POST, "/api/game/draw", super, try t.print("{{\"code\":\"{s}\",\"count\":1}}", .{camp}));
     const game_path = try t.print("/api/game?code={s}", .{camp});
     try testing.expect(std.mem.find(u8, (try t.call(.GET, game_path, lena, "")).body, "\"murderer\":true") != null);
@@ -900,7 +898,7 @@ test "murderers see each other only if the owner allows it, and only if they ask
     _ = try t.call(.POST, "/api/game/draw", super, try t.print("{{\"code\":\"{s}\",\"count\":2}}", .{code}));
     try testing.expectEqual(Status.conflict, (try t.call(.POST, "/api/game/share", super, share)).status);
 
-    // Everyone learns that the button exists; the role itself says nothing more.
+    // Every player sees that the game allows it; the role answer is the same as always.
     try testing.expect(std.mem.find(u8, (try t.call(.GET, "/api/me", anna, "")).body, "\"share_murderers\":true") != null);
     try testing.expectEqualStrings("{\"role\":\"murderer\",\"seconds\":30}", (try t.call(.POST, "/api/me/reveal", anna, "")).body);
     try testing.expectEqualStrings("{\"names\":[\"Ben\"]}", (try t.call(.POST, "/api/me/murderers", anna, "")).body);
