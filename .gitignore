@@ -2,7 +2,6 @@
 zig-out/
 .zig-cache/
 zig-cache/
-dist/
 
 # Saved games (names of players) and the server password
 data/

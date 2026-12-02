@@ -1,12 +1,34 @@
 "use strict";
 
-let token = store.get("player");
+/**
+ * Every game this device has joined, by room code: { token, name, title }.
+ * Scanning the QR code again, or entering the room code, leads back in.
+ */
+const joined = {
+  all() {
+    try { return JSON.parse(store.get("games")) || {}; } catch { return {}; }
+  },
+  put(code, entry) {
+    const all = joined.all();
+    all[code] = entry;
+    store.set("games", JSON.stringify(all));
+  },
+  /** The game is gone, or this player left or was removed. */
+  drop(gone) {
+    const all = joined.all();
+    for (const code of Object.keys(all)) if (all[code].token === gone) delete all[code];
+    store.set("games", JSON.stringify(all));
+  },
+};
+
+let token = store.get("player"); // the game on screen
 // Someone without a phone is using a personal code on this device. Their
 // token is kept only here, never saved.
 let borrowed = false;
 let enteringCode = false;
 let me = null;
 let role = null; // only set while the role is on screen
+let others = null; // what "show other murderers" found, while the role is shown
 let hideAt = 0;
 let countdown = null;
 let poller = null;
@@ -16,6 +38,58 @@ const views = ["join-view", "code-view", "wait-view", "drawn-view", "role-view",
 
 function show(view) {
   for (const v of views) $(v).hidden = v !== view;
+  if (view !== "join-view") $("joined-panel").hidden = true;
+}
+
+/** Where each remembered game stands, by room code, as the server said. */
+let joinedStates = {};
+
+function renderJoinedGames() {
+  const all = joined.all();
+  const codes = Object.keys(all);
+  $("joined-panel").hidden = codes.length === 0;
+  $("joined").replaceChildren(...codes.map((code) => {
+    const details = [t().as_name(all[code].name)];
+    if (joinedStates[code]) details.push(gameState(joinedStates[code]));
+    return h("li", null,
+      h("div", { class: "name" },
+        h("div", null, all[code].title || formatCode(code)),
+        h("div", { class: "seen" }, details.join(" · ")),
+      ),
+      h("button", { class: "secondary", type: "button", onclick: () => openGame(all[code].token) }, t().open_game),
+    );
+  }));
+}
+
+function gameState(state) {
+  const text = state.state === "waiting" ? t().state_waiting
+    : state.state === "drawn" ? t().state_drawn
+    : t().state_seen;
+  return state.round > 1 ? t().round(state.round) + " · " + text : text;
+}
+
+/** Asks the server about every remembered game; forgets the ones that are gone. */
+async function refreshJoinedGames() {
+  const all = joined.all();
+  await Promise.all(Object.keys(all).map(async (code) => {
+    const res = await api("GET", "/api/me", all[code].token);
+    if (res.status === 401) return joined.drop(all[code].token);
+    if (!res.ok) return;
+    joinedStates[code] = res.data;
+    joined.put(code, { token: all[code].token, name: res.data.name, title: res.data.title });
+  }));
+  render();
+}
+
+/** Shows one of this device's games. */
+function openGame(gameToken) {
+  showError(null);
+  token = gameToken;
+  store.set("player", token);
+  me = null;
+  stopRole();
+  startPolling();
+  render();
 }
 
 function showError(code) {
@@ -34,11 +108,18 @@ function render() {
 
   if (role !== null) {
     $("role").textContent = role ? t().murderer : t().not_murderer;
+    $("show-others").hidden = !role || !me.share_murderers || others !== null;
+    $("other-murderers").hidden = others === null;
+    if (others !== null) $("other-murderers").textContent = others;
     $("countdown").textContent = t().hidden_in(Math.max(0, Math.ceil((hideAt - Date.now()) / 1000)));
     return show("role-view");
   }
   if (enteringCode) return show("code-view");
-  if (!token || !me) return show(token ? null : "join-view");
+  if (!token) {
+    renderJoinedGames();
+    return show("join-view");
+  }
+  if (!me) return show(null);
   switch (me.state) {
     case "waiting":
       $("hello").textContent = t().hello(me.name);
@@ -69,7 +150,8 @@ function endBorrowing() {
   render();
 }
 
-function forget() {
+/** Away from the game on screen; it stays remembered (see `joined`). */
+function close() {
   if (borrowed) return endBorrowing();
   token = null;
   me = null;
@@ -77,6 +159,13 @@ function forget() {
   store.set("player", null);
   if (poller) poller.stop();
   render();
+  refreshJoinedGames();
+}
+
+/** The game is over for this device: left, removed or deleted. */
+function forget() {
+  if (!borrowed) joined.drop(token);
+  close();
 }
 
 async function refresh() {
@@ -99,6 +188,7 @@ async function refresh() {
   // A new round: the role on screen is no longer valid.
   if (me && res.data.round !== me.round) stopRole();
   me = res.data;
+  if (!borrowed) joined.put(me.code, { token, name: me.name, title: me.title });
   // Someone with a personal code checks once; everyone else keeps watching
   // for the draw and for new rounds.
   if (borrowed && poller) poller.stop();
@@ -135,19 +225,24 @@ function stopRole() {
   clearInterval(countdown);
   countdown = null;
   role = null;
+  others = null;
+  // The server only notices the end of the 30 seconds on the next request.
+  if (me && me.state === "showing") me.state = "seen";
 }
 
 $("join-form").onsubmit = async (e) => {
   e.preventDefault();
+  // Already in this game on this device: back in, under the same name.
+  const code = $("code").value.replace(/\s/g, "");
+  const known = joined.all()[code];
+  if (known) return openGame(known.token);
+
   const button = e.submitter;
   button.disabled = true;
-  const res = await api("POST", "/api/join", null, { code: $("code").value, name: $("name").value });
+  const res = await api("POST", "/api/join", null, { code, name: $("name").value });
   button.disabled = false;
   if (!res.ok) return showError(res.data.error);
-  showError(null);
-  token = res.data.token;
-  store.set("player", token);
-  startPolling();
+  openGame(res.data.token);
 };
 
 $("use-code").onclick = () => {
@@ -173,8 +268,10 @@ $("code-form").onsubmit = async (e) => {
   if (!res.ok) return showError(res.data.error);
   showError(null);
   $("personal-code").value = "";
-  if (poller) poller.stop();
   enteringCode = false;
+  // A code to come back: this device is in the game again for good.
+  if (res.data.keep) return openGame(res.data.token);
+  if (poller) poller.stop();
   borrowed = true;
   token = res.data.token;
   me = null;
@@ -194,20 +291,37 @@ $("leave").onclick = async () => {
 
 $("show-role").onclick = reveal;
 
+$("show-others").onclick = async () => {
+  const res = await api("POST", "/api/me/murderers", token);
+  if (!res.ok) return showError(res.data.error);
+  const names = res.data.names;
+  others = names.length === 0 ? t().only_murderer : t().other_murderers(names);
+  render();
+};
+
 $("hide-role").onclick = () => {
   stopRole();
   render();
   api("POST", "/api/me/hide", token);
 };
 
-$("new-game").onclick = forget;
+$("new-game").onclick = close;
 
+// A QR code (or link) for a game this device is already in leads straight back.
 const params = new URLSearchParams(location.search);
-if (params.get("code")) {
-  $("code").value = params.get("code");
-  if (!token) $("name").focus();
+const linked = (params.get("code") || "").replace(/\s/g, "");
+const known = joined.all()[linked];
+if (known) {
+  token = known.token;
+  store.set("player", token);
+} else if (linked) {
+  // A new game: its join form, while the others stay remembered.
+  token = null;
+  store.set("player", null);
+  $("code").value = linked;
+  $("name").focus();
 }
 
 onLanguage = render;
 render();
-if (token) startPolling();
+if (token) startPolling(); else refreshJoinedGames();

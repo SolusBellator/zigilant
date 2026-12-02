@@ -47,6 +47,11 @@
       </form>
     </section>
 
+    <section class="panel" id="joined-panel" hidden>
+      <h2 data-i18n="joined_title"></h2>
+      <ul class="list" id="joined"></ul>
+    </section>
+
     <section class="panel" id="code-view" hidden>
       <h2 data-i18n="code_title"></h2>
       <p class="muted" data-i18n="code_hint"></p>
@@ -81,6 +86,8 @@
       <strong id="role"></strong>
       <p class="muted" data-i18n="role_once"></p>
       <p class="muted" id="countdown"></p>
+      <p id="other-murderers" hidden></p>
+      <p><button class="secondary" id="show-others" type="button" data-i18n="show_others" hidden></button></p>
       <button class="primary" id="hide-role" type="button" data-i18n="hide"></button>
     </section>
 
@@ -102,10 +109,12 @@
         <p>Nur einmal, 30 Sekunden lang. Danach wird sie nie wieder angezeigt, auch nicht auf einem anderen Gerät. So kann niemand später beweisen, dass er unschuldig ist.</p>
         <h3>Mein Bildschirm ist ausgegangen, während meine Rolle angezeigt wurde.</h3>
         <p>Innerhalb der 30 Sekunden erscheint sie wieder, wenn du die Seite öffnest. Danach nicht mehr.</p>
-        <h3>Ich habe den Tab geschlossen.</h3>
-        <p>Öffne die Seite einfach wieder im selben Browser, dann bist du wieder im Spiel. In einem privaten Fenster geht das nicht; sag dann der Spielleitung Bescheid.</p>
+        <h3>Ich bin aus dem Spiel raus.</h3>
+        <p>Dein Handy merkt sich deine Spiele. Scanne den QR-Code nochmal oder gib den Code ein, dann bist du wieder drin, mit deinem Namen. Deine Spiele stehen auch unter dem Formular. Hat dein Handy das Spiel vergessen (privates Fenster, Browserdaten gelöscht), gibt dir die Spielleitung einen Code, mit dem du zurückkommst.</p>
         <h3>Ich habe kein eigenes Handy.</h3>
-        <p>Die Spielleitung trägt dich ein und gibt dir eine Karte mit einem Code. Damit siehst du nach der Auslosung deine Rolle auf irgendeinem Handy: „Kein eigenes Handy? Rolle mit Code ansehen“.</p>
+        <p>Die Spielleitung trägt dich ein und gibt dir eine Karte mit einem Code. Damit siehst du nach der Auslosung deine Rolle auf irgendeinem Handy: „Code von der Spielleitung eingeben“.</p>
+        <h3>Erfahre ich, wer die anderen Mörder sind?</h3>
+        <p>Nur, wenn du Mörder bist und die Spielleitung es erlaubt hat. Dann gibt es bei deiner Rolle den Knopf „Andere Mörder anzeigen“. Ob du ihn drückst, entscheidest du selbst.</p>
         <h3>Kann jemand anders meine Rolle sehen?</h3>
         <p>Nur, wenn du ihn auf deinen Bildschirm schauen lässt. Die Spielleitung weiß, wer Mörder ist, weil sie die Münze übergibt.</p>
         <h3>Es gibt eine neue Runde.</h3>
@@ -120,10 +129,12 @@
         <p>Only once, for 30 seconds. After that it is never shown again, not on another device either. That way nobody can prove their innocence later.</p>
         <h3>My screen went off while my role was shown.</h3>
         <p>Within the 30 seconds, it appears again when you open the page. After that, it doesn't.</p>
-        <h3>I closed the tab.</h3>
-        <p>Just open the site again in the same browser and you're back in the game. That doesn't work in a private window; tell the game master then.</p>
+        <h3>I dropped out of the game.</h3>
+        <p>Your phone remembers your games. Scan the QR code again or enter the code and you're back in, under your name. Your games are also listed below the form. If your phone forgot the game (private window, cleared browser data), the game master gives you a code to come back with.</p>
         <h3>I don't have a phone of my own.</h3>
-        <p>The game master adds you and gives you a card with a code. After the draw, you can see your role on any phone with it: "No phone of your own? See your role with a code".</p>
+        <p>The game master adds you and gives you a card with a code. After the draw, you can see your role on any phone with it: "Enter a code from the game master".</p>
+        <h3>Do I find out who the other murderers are?</h3>
+        <p>Only if you are a murderer and the game master allowed it. Then there is a "Show other murderers" button with your role. Whether you press it is up to you.</p>
         <h3>Can anyone else see my role?</h3>
         <p>Only if you let them look at your screen. The game master knows who the murderers are, because they hand out the coin.</p>
         <h3>There's a new round.</h3>

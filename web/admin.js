@@ -107,17 +107,36 @@ function renderGame() {
 
   $("players").replaceChildren(...players.map((p) => {
     const item = h("li", null);
-    if (!game.drawn && mode) {
+    if (!game.drawn && mode === "remove") {
       const box = h("input", { type: "checkbox", "aria-label": p.name, checked: selected.has(p.id) });
       box.onchange = () => { if (box.checked) selected.add(p.id); else selected.delete(p.id); updateSelection(); };
       item.append(box);
     }
+    // Chosen murderers are saved right away, so the choice survives leaving.
+    if (!game.drawn && mode === "pick") {
+      const box = h("input", { type: "checkbox", "aria-label": p.name, checked: p.chosen });
+      box.onchange = () => {
+        const ids = players.filter((q) => q.id === p.id ? box.checked : q.chosen).map((q) => q.id);
+        change("/api/game/choose", { ids });
+      };
+      item.append(box);
+    }
     item.append(h("span", { class: "name" }, p.name));
+    if (!game.drawn && p.chosen) item.append(h("span", { class: "tag chosen" }, t().chosen_tag));
     if (p.personal) item.append(h("span", { class: "seen" }, t().without_phone + " · " + p.personal));
+    if (p.rejoin) item.append(h("span", { class: "seen" }, t().rejoin_code(p.rejoin)));
     if (game.drawn) {
       if (showMurderers && p.murderer) item.append(h("span", { class: "tag" }, t().murderer_tag));
       if (p.seen) item.append(h("span", { class: "seen" }, "✓ " + t().seen));
-    } else if (!mode) {
+    }
+    // Only for when a phone forgot the game: cleared data, private window.
+    if (!mode && !p.personal) {
+      item.append(h("button", {
+        class: "remove", type: "button", title: t().reconnect, "aria-label": t().reconnect + ": " + p.name,
+        onclick: () => reconnectPlayer(p),
+      }, "↻"));
+    }
+    if (!game.drawn && !mode) {
       item.append(h("button", {
         class: "remove", type: "button", title: t().remove, "aria-label": t().remove + ": " + p.name,
         onclick: () => removePlayer(p),
@@ -153,9 +172,14 @@ function renderGame() {
   const drawing = !game.drawn && mode !== "remove";
   $("draw-box").hidden = !drawing || !game.own;
   $("draw-note").hidden = !drawing || game.own;
+  $("share-murderers").checked = game.share_murderers;
+  // Whoever can't change it (anymore) still sees that it's on.
+  $("share-state").hidden = !game.share_murderers || (drawing && game.own);
+  const chosen = players.filter((p) => p.chosen).length;
   $("pick-mode").hidden = mode === "pick";
-  $("pick-cancel").hidden = mode !== "pick";
-  $("fixed-info").hidden = mode !== "pick";
+  $("pick-done").hidden = mode !== "pick";
+  $("pick-clear").hidden = mode !== "pick" || chosen === 0;
+  $("fixed-info").hidden = mode !== "pick" && chosen === 0;
   $("drawn-box").hidden = !game.drawn;
   $("new-round").hidden = !game.own;
   $("delete-row").hidden = !game.own;
@@ -170,9 +194,10 @@ function renderGame() {
 
 function updateSelection() {
   // Everyone chosen is a murderer, so the count can't be lower.
-  $("count").min = Math.max(1, selected.size);
-  if (Number($("count").value) < selected.size) $("count").value = selected.size;
-  $("fixed-info").textContent = t().fixed_info(selected.size, Number($("count").value));
+  const chosen = game.players.filter((p) => p.chosen).length;
+  $("count").min = Math.max(1, chosen);
+  if (Number($("count").value) < chosen) $("count").value = chosen;
+  $("fixed-info").textContent = t().fixed_info(chosen, Number($("count").value));
   $("remove-selected").disabled = selected.size === 0;
   $("remove-selected").textContent = t().remove_selected(selected.size);
 }
@@ -276,6 +301,10 @@ function logout(tellServer) {
   render();
 }
 
+function reconnectPlayer(p) {
+  if (confirm(t().reconnect_confirm(p.name))) change("/api/game/reconnect", { id: p.id });
+}
+
 function removePlayer(p) {
   if (confirm(t().remove_confirm(p.name))) change("/api/game/remove", { ids: [p.id] });
 }
@@ -356,15 +385,17 @@ $("print").onclick = () => {
 $("draw-form").onsubmit = async (e) => {
   e.preventDefault();
   const count = Number($("count").value);
-  const ids = mode === "pick" ? [...selected] : [];
-  if (!confirm(t().draw_confirm(count, ids.length))) return;
-  await change("/api/game/draw", { count, ids });
+  const chosen = game.players.filter((p) => p.chosen).length;
+  if (!confirm(t().draw_confirm(count, chosen))) return;
+  await change("/api/game/draw", { count });
   if (game.drawn) setMode(null);
 };
 
 $("count").oninput = updateSelection;
+$("share-murderers").onchange = () => change("/api/game/share", { share: $("share-murderers").checked });
 $("pick-mode").onclick = () => setMode("pick");
-$("pick-cancel").onclick = () => setMode(null);
+$("pick-done").onclick = () => setMode(null);
+$("pick-clear").onclick = () => change("/api/game/choose", { ids: [] });
 
 $("remove-mode").onclick = () => setMode("remove");
 $("remove-cancel").onclick = () => setMode(null);

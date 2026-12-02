@@ -16,8 +16,13 @@ The game master sees who the murderers are and hands out the coin. When a murder
 Games are deleted, with all names, 12 days after anyone last used them.
 
 People without a phone are added by the game master and get a printed card with a personal
-code. After the draw they enter it on any phone ("No phone of your own?") to see their role
-once; nothing is stored on that phone.
+code. After the draw they enter it on any phone ("Enter a code from the game master") to see
+their role once; nothing is stored on that phone.
+
+Every phone remembers the games it joined: scanning the QR code again leads back in under the
+same name. If a phone forgot (private window, cleared browser data), the game master creates
+a one-time code with "Reconnect" next to the name; it brings the player back and logs out
+wherever they were before.
 
 The super admin logs in with `ZIGILANT_SUPER_ADMIN_PASSWORD`, may do everything in every game
 and adds or removes game masters, who get a generated password each. Every game master may do
@@ -27,6 +32,9 @@ delete the game or invite anyone. Removing a game master logs them out at once; 
 to the super admin.
 
 Once everyone is in, joining can be closed, so nobody can add names until the draw.
+
+A game can let murderers see who the other murderers are. Murderers then get a "Show other
+murderers" button with their role, and it is up to each of them to press it.
 
 ## Running it
 
@@ -59,6 +67,11 @@ Needs Zig 0.18 (see `minimum_zig_version` in [build.zig.zon](build.zig.zon)).
 ZIGILANT_SUPER_ADMIN_PASSWORD=test zig build run    # http://localhost:8080
 zig build test
 ```
+
+`docker compose up -d --build` builds the image from the source, so it always runs the
+current state. The Dockerfile fetches the Zig version from `minimum_zig_version` from the
+community mirrors and checks its signature; the first build takes a few minutes, later ones
+reuse it.
 
 ## License
 

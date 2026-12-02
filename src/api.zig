@@ -48,7 +48,10 @@ const Route = enum {
     game,
     add,
     remove,
+    reconnect,
     joining,
+    share,
+    choose,
     draw,
     round,
     delete,
@@ -60,6 +63,7 @@ const Route = enum {
     personal_code,
     me,
     reveal,
+    murderers,
     hide,
     leave,
 };
@@ -82,7 +86,10 @@ const routes = std.StaticStringMap(struct { Route, Access }).initComptime(.{
     .{ "GET /api/game", .{ .game, .admin } },
     .{ "POST /api/game/add", .{ .add, .admin } },
     .{ "POST /api/game/remove", .{ .remove, .admin } },
+    .{ "POST /api/game/reconnect", .{ .reconnect, .admin } },
     .{ "POST /api/game/joining", .{ .joining, .admin } },
+    .{ "POST /api/game/share", .{ .share, .owner } },
+    .{ "POST /api/game/choose", .{ .choose, .owner } },
     .{ "POST /api/game/draw", .{ .draw, .owner } },
     .{ "POST /api/game/round", .{ .round, .owner } },
     .{ "POST /api/game/delete", .{ .delete, .owner } },
@@ -95,6 +102,7 @@ const routes = std.StaticStringMap(struct { Route, Access }).initComptime(.{
     .{ "POST /api/code", .{ .personal_code, .anyone } },
     .{ "GET /api/me", .{ .me, .player } },
     .{ "POST /api/me/reveal", .{ .reveal, .player } },
+    .{ "POST /api/me/murderers", .{ .murderers, .player } },
     .{ "POST /api/me/hide", .{ .hide, .player } },
     .{ "POST /api/me/leave", .{ .leave, .player } },
 });
@@ -137,7 +145,7 @@ fn dispatch(ctx: *Context) Allocator.Error!Response {
         .session => ctx.sessionInfo(),
         .games => ctx.listGames(),
         .create => ctx.createGame(),
-        .game, .add, .remove, .joining, .draw, .round, .delete, .access => {
+        .game, .add, .remove, .reconnect, .joining, .share, .choose, .draw, .round, .delete, .access => {
             const code = try ctx.gameCode() orelse return badRequest(arena);
             const game = store.gameByCode(code) orelse return fail(arena, .not_found, "no_such_game");
             // Games without access look like games that don't exist.
@@ -149,7 +157,10 @@ fn dispatch(ctx: *Context) Allocator.Error!Response {
                 .game => ctx.gameState(game),
                 .add => ctx.addWithoutPhone(game),
                 .remove => ctx.removePlayers(game),
+                .reconnect => ctx.reconnect(game),
                 .joining => ctx.setJoining(game),
+                .share => ctx.setShareMurderers(game),
+                .choose => ctx.choose(game),
                 .draw => ctx.draw(game),
                 .round => ctx.newRound(game),
                 .access => ctx.setAccess(game),
@@ -163,6 +174,7 @@ fn dispatch(ctx: *Context) Allocator.Error!Response {
         .personal_code => ctx.usePersonalCode(),
         .me => ctx.me(),
         .reveal => ctx.reveal(),
+        .murderers => ctx.otherMurderers(),
         .hide => ctx.hide(),
         .leave => ctx.leave(),
     };
@@ -287,13 +299,16 @@ const Context = struct {
         // Owners may do everything, including inviting others; invited game
         // masters help with joining.
         const own = game.ownedBy(ctx.session.admin);
-        const Entry = struct { id: u32, name: []const u8, personal: ?[]const u8, murderer: bool, seen: bool };
+        const Entry = struct { id: u32, name: []const u8, personal: ?[]const u8, rejoin: ?[]const u8, chosen: bool, murderer: bool, seen: bool };
         const players = try ctx.arena.alloc(Entry, game.players.items.len);
         for (players, game.players.items) |*e, *p| {
             e.* = .{
                 .id = p.id,
                 .name = p.name,
                 .personal = if (p.personal) |*code| code else null,
+                .rejoin = if (p.rejoin) |*code| code else null,
+                // A choice is up to the owner; invited game masters don't see it.
+                .chosen = own and p.chosen,
                 .murderer = p.murderer,
                 .seen = p.seen,
             };
@@ -303,6 +318,7 @@ const Context = struct {
             .title = game.title,
             .round = game.round,
             .closed = game.closed,
+            .share_murderers = game.share_murderers,
             .drawn = game.drawn,
             .deleted_at = game.deletedAt(),
             .players = players,
@@ -330,6 +346,12 @@ const Context = struct {
         return ctx.changed(game);
     }
 
+    fn setShareMurderers(ctx: *Context, game: *Store.Game) !Response {
+        const body = ctx.parse(struct { share: bool }) orelse return badRequest(ctx.arena);
+        Store.setShareMurderers(game, body.share) catch |e| return storeError(ctx.arena, e);
+        return ctx.changed(game);
+    }
+
     fn setJoining(ctx: *Context, game: *Store.Game) !Response {
         const body = ctx.parse(struct { open: bool }) orelse return badRequest(ctx.arena);
         Store.setJoining(game, body.open) catch |e| return storeError(ctx.arena, e);
@@ -337,9 +359,18 @@ const Context = struct {
     }
 
     /// `ids`: players chosen by hand; the rest of `count` is drawn.
+    /// `ids`: players to make murderers for sure; kept until the draw.
+    fn choose(ctx: *Context, game: *Store.Game) !Response {
+        const body = ctx.parse(struct { ids: []const u32 }) orelse return badRequest(ctx.arena);
+        Store.choose(game, body.ids) catch |e| return storeError(ctx.arena, e);
+        return ctx.changed(game);
+    }
+
+    /// The chosen players become murderers; the rest of `count` is drawn.
     fn draw(ctx: *Context, game: *Store.Game) !Response {
-        const body = ctx.parse(struct { count: u32, ids: []const u32 = &.{} }) orelse return badRequest(ctx.arena);
-        ctx.store.draw(game, body.count, body.ids) catch |e| return storeError(ctx.arena, e);
+        const body = ctx.parse(struct { count: u32 }) orelse return badRequest(ctx.arena);
+        const buffer = try ctx.arena.alloc(u32, game.players.items.len);
+        ctx.store.draw(game, body.count, Store.chosenIds(game, buffer)) catch |e| return storeError(ctx.arena, e);
         return ctx.changed(game);
     }
 
@@ -395,17 +426,25 @@ const Context = struct {
         return ok(ctx.arena, .{ .token = &p.token }, true);
     }
 
-    /// The page keeps the token only in memory, so nothing stays on a
-    /// borrowed device.
+    /// `keep`: a rejoin code, so the page remembers the token. For a
+    /// personal code it keeps the token only in memory, so nothing stays on
+    /// a borrowed device.
     fn usePersonalCode(ctx: *Context) !Response {
         const body = ctx.parse(struct { code: []const u8 }) orelse return badRequest(ctx.arena);
-        const seat = ctx.store.seatByPersonalCode(body.code, ctx.req.device, ctx.req.now) catch |e| return switch (e) {
+        const found = ctx.store.seatByPersonalCode(body.code, ctx.req.device, ctx.req.now) catch |e| return switch (e) {
             error.OutOfMemory => error.OutOfMemory,
             error.UnknownCode => fail(ctx.arena, .not_found, "unknown_code"),
             error.TooManyAttempts => fail(ctx.arena, .too_many_requests, "too_many_attempts"),
         };
-        ctx.touch(seat.game);
-        return ok(ctx.arena, .{ .token = &seat.player.token }, false);
+        ctx.touch(found.seat.game);
+        return ok(ctx.arena, .{ .token = &found.seat.player.token, .keep = found.rejoined }, found.rejoined);
+    }
+
+    fn reconnect(ctx: *Context, game: *Store.Game) !Response {
+        const body = ctx.parse(struct { id: u32 }) orelse return badRequest(ctx.arena);
+        const p = game.player(body.id) orelse return storeError(ctx.arena, error.NoSuchPlayer);
+        ctx.store.reconnect(p) catch |e| return storeError(ctx.arena, e);
+        return ctx.changed(game);
     }
 
     fn me(ctx: *Context) !Response {
@@ -426,6 +465,7 @@ const Context = struct {
             .code = &game.code,
             .players = game.players.items.len,
             .state = state,
+            .share_murderers = game.share_murderers,
         }, false);
     }
 
@@ -438,6 +478,14 @@ const Context = struct {
             .murderer = murderer,
             .seconds = p.secondsLeft(now),
         }, first);
+    }
+
+    fn otherMurderers(ctx: *Context) !Response {
+        const out = try ctx.arena.alloc(*const Store.Player, ctx.seat.game.players.items.len);
+        const others = Store.otherMurderers(ctx.seat.game, ctx.seat.player, ctx.req.now, out) catch |e| return storeError(ctx.arena, e);
+        const names = try ctx.arena.alloc([]const u8, others.len);
+        for (names, others) |*name, p| name.* = p.name;
+        return ok(ctx.arena, .{ .names = names }, false);
     }
 
     fn hide(ctx: *Context) !Response {
@@ -506,6 +554,8 @@ fn storeError(arena: Allocator, err: Store.Error) Allocator.Error!Response {
         error.TooManyAdmins => .{ .conflict, "too_many_admins" },
         error.NoSuchAdmin => .{ .not_found, "no_such_admin" },
         error.JoiningClosed => .{ .conflict, "joining_closed" },
+        error.NotShared => .{ .forbidden, "not_shared" },
+        error.HasPersonalCode => .{ .conflict, "has_personal_code" },
     };
     return fail(arena, status, code);
 }
@@ -639,10 +689,11 @@ test "players only learn their own role" {
     const code = try t.createGame(admin, "");
     const anna = try t.join(code, "Anna");
     _ = try t.join(code, "Ben");
-    _ = try t.call(.POST, "/api/game/draw", admin, try t.print("{{\"code\":\"{s}\",\"count\":1,\"ids\":[2]}}", .{code}));
+    _ = try t.call(.POST, "/api/game/choose", admin, try t.print("{{\"code\":\"{s}\",\"ids\":[2]}}", .{code}));
+    _ = try t.call(.POST, "/api/game/draw", admin, try t.print("{{\"code\":\"{s}\",\"count\":1}}", .{code}));
 
     const me = try t.call(.GET, "/api/me", anna, "");
-    try testing.expect(std.mem.find(u8, me.body, "murderer") == null);
+    try testing.expect(std.mem.find(u8, me.body, "\"murderer\":") == null);
     try testing.expect(std.mem.find(u8, me.body, "Ben") == null);
     try testing.expectEqualStrings("{\"murderer\":false,\"seconds\":30}", (try t.call(.POST, "/api/me/reveal", anna, "")).body);
 
@@ -762,7 +813,8 @@ fn expectActions(t: *TestApi, token: []const u8, code: []const u8, others: Statu
         .{ .path = "/api/game/joining", .body = "\"open\":false", .invited = true },
         .{ .path = "/api/game/joining", .body = "\"open\":true", .invited = true },
         .{ .path = "/api/game/access", .body = "\"admin\":2,\"allowed\":true", .invited = false },
-        .{ .path = "/api/game/draw", .body = "\"count\":1,\"ids\":[]", .invited = false },
+        .{ .path = "/api/game/choose", .body = "\"ids\":[]", .invited = false },
+        .{ .path = "/api/game/draw", .body = "\"count\":1", .invited = false },
         .{ .path = "/api/game/round", .body = "", .invited = false },
     };
     for (cases) |case| {
@@ -800,6 +852,91 @@ test "what game masters and the super admin may do" {
     try testing.expect(std.mem.find(u8, (try t.call(.GET, game_path, lena, "")).body, "\"murderer\":true") != null);
 
     try testing.expectEqual(Status.ok, (try t.call(.POST, "/api/game/delete", lena, try t.print("{{\"code\":\"{s}\"}}", .{own}))).status);
+}
+
+test "murderers see each other only if the owner allows it, and only if they ask" {
+    var t: TestApi = undefined;
+    t.init();
+    defer t.deinit();
+
+    const super = try t.login("geheim");
+    const lena = try t.login(try t.field(try t.call(.POST, "/api/admins", super, "{\"name\":\"Lena\"}"), "password"));
+    const code = try t.createGame(super, "Camp");
+    _ = try t.call(.POST, "/api/game/access", super, try t.print("{{\"code\":\"{s}\",\"admin\":1,\"allowed\":true}}", .{code}));
+    const anna = try t.join(code, "Anna");
+    const ben = try t.join(code, "Ben");
+    _ = try t.join(code, "Clara");
+
+    const share = try t.print("{{\"code\":\"{s}\",\"share\":true}}", .{code});
+    try testing.expectEqual(Status.forbidden, (try t.call(.POST, "/api/game/share", lena, share)).status);
+    try testing.expectEqual(Status.ok, (try t.call(.POST, "/api/game/share", super, share)).status);
+    _ = try t.call(.POST, "/api/game/choose", super, try t.print("{{\"code\":\"{s}\",\"ids\":[1,2]}}", .{code}));
+    _ = try t.call(.POST, "/api/game/draw", super, try t.print("{{\"code\":\"{s}\",\"count\":2}}", .{code}));
+    try testing.expectEqual(Status.conflict, (try t.call(.POST, "/api/game/share", super, share)).status);
+
+    // Everyone learns that the button exists; the role itself says nothing more.
+    try testing.expect(std.mem.find(u8, (try t.call(.GET, "/api/me", anna, "")).body, "\"share_murderers\":true") != null);
+    try testing.expectEqualStrings("{\"murderer\":true,\"seconds\":30}", (try t.call(.POST, "/api/me/reveal", anna, "")).body);
+    try testing.expectEqualStrings("{\"names\":[\"Ben\"]}", (try t.call(.POST, "/api/me/murderers", anna, "")).body);
+
+    // Not after the window, and never before looking at the own role.
+    t.now += Store.show_seconds;
+    try testing.expectEqual(Status.conflict, (try t.call(.POST, "/api/me/murderers", anna, "")).status);
+    try testing.expectEqual(Status.conflict, (try t.call(.POST, "/api/me/murderers", ben, "")).status);
+}
+
+test "a choice of murderers stays with the owner" {
+    var t: TestApi = undefined;
+    t.init();
+    defer t.deinit();
+
+    const super = try t.login("geheim");
+    const lena = try t.login(try t.field(try t.call(.POST, "/api/admins", super, "{\"name\":\"Lena\"}"), "password"));
+    const code = try t.createGame(super, "Camp");
+    _ = try t.call(.POST, "/api/game/access", super, try t.print("{{\"code\":\"{s}\",\"admin\":1,\"allowed\":true}}", .{code}));
+    _ = try t.join(code, "Anna");
+    _ = try t.join(code, "Ben");
+    _ = try t.join(code, "Clara");
+
+    const chosen = try t.call(.POST, "/api/game/choose", super, try t.print("{{\"code\":\"{s}\",\"ids\":[2]}}", .{code}));
+    try testing.expect(chosen.changed);
+    const game_path = try t.print("/api/game?code={s}", .{code});
+    try testing.expect(std.mem.find(u8, (try t.call(.GET, game_path, super, "")).body, "\"chosen\":true") != null);
+    try testing.expect(std.mem.find(u8, (try t.call(.GET, game_path, lena, "")).body, "\"chosen\":true") == null);
+
+    // The draw keeps Ben and forgets that he was chosen.
+    const drawn = try t.call(.POST, "/api/game/draw", super, try t.print("{{\"code\":\"{s}\",\"count\":1}}", .{code}));
+    try testing.expect(std.mem.find(u8, drawn.body, "\"name\":\"Ben\",\"personal\":null,\"rejoin\":null,\"chosen\":false,\"murderer\":true") != null);
+}
+
+test "a reconnect code brings a player back on a new device" {
+    var t: TestApi = undefined;
+    t.init();
+    defer t.deinit();
+
+    const super = try t.login("geheim");
+    const lena = try t.login(try t.field(try t.call(.POST, "/api/admins", super, "{\"name\":\"Lena\"}"), "password"));
+    const code = try t.createGame(super, "Camp");
+    _ = try t.call(.POST, "/api/game/access", super, try t.print("{{\"code\":\"{s}\",\"admin\":1,\"allowed\":true}}", .{code}));
+    const old = try t.join(code, "Anna");
+    _ = try t.join(code, "Ben");
+
+    // Invited game masters may help with this, too.
+    const r = try t.call(.POST, "/api/game/reconnect", lena, try t.print("{{\"code\":\"{s}\",\"id\":1}}", .{code}));
+    try testing.expectEqual(Status.ok, r.status);
+    try testing.expect(r.changed);
+    const game = try std.json.parseFromSliceLeaky(std.json.Value, t.arena.allocator(), r.body, .{});
+    const rejoin = game.object.get("players").?.array.items[0].object.get("rejoin").?.string;
+    try testing.expectEqual(Status.unauthorized, (try t.call(.GET, "/api/me", old, "")).status);
+
+    const used = try t.call(.POST, "/api/code", null, try t.print("{{\"code\":\"{s}\"}}", .{rejoin}));
+    try testing.expect(used.changed);
+    try testing.expect(std.mem.find(u8, used.body, "\"keep\":true") != null);
+    try testing.expectEqualStrings("Anna", try t.field(try t.call(.GET, "/api/me", try t.field(used, "token"), ""), "name"));
+    try testing.expectEqual(Status.not_found, (try t.call(.POST, "/api/code", null, try t.print("{{\"code\":\"{s}\"}}", .{rejoin}))).status);
+
+    // Players never get one.
+    try testing.expectEqual(Status.unauthorized, (try t.call(.POST, "/api/game/reconnect", old, try t.print("{{\"code\":\"{s}\",\"id\":2}}", .{code}))).status);
 }
 
 test "closed joining" {

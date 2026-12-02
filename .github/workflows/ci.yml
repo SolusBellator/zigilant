@@ -77,15 +77,8 @@ jobs:
       VERSION: ${{ needs.check.outputs.version }}
       PUBLISH: ${{ needs.check.outputs.new == 'true' && github.ref == 'refs/heads/master' && github.event_name != 'pull_request' }}
     steps:
+      # The Dockerfile builds the server itself, for both platforms.
       - uses: actions/checkout@v5
-
-      - uses: mlugg/setup-zig@v2
-
-      - name: Build the server for Linux
-        run: |
-          set -euo pipefail
-          zig build -Dtarget=x86_64-linux-musl -Doptimize=ReleaseSafe -Dstrip=true -p dist/amd64
-          zig build -Dtarget=aarch64-linux-musl -Doptimize=ReleaseSafe -Dstrip=true -p dist/arm64
 
       - name: Image name
         id: image

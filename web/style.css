@@ -73,11 +73,14 @@ a.primary { display: inline-block; text-decoration: none; }
 .list li:nth-child(even) { background: var(--row-alt); }
 .list .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .list .tag { font-size: 13px; padding: 1px 9px; border-radius: 99px; background: var(--bad-soft); color: var(--bad); font-weight: 600; }
+.list .tag.chosen { background: var(--accent-soft); color: var(--accent); }
 .list .seen { font-size: 13px; color: var(--muted); }
 .list input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--accent); }
 .list button.remove { width: 32px; height: 32px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel); cursor: pointer; color: var(--muted); }
 .list button.remove:hover { color: var(--bad); border-color: var(--bad); }
 .list a { color: inherit; }
+.check-row.inline { display: flex; flex-direction: row; align-items: center; gap: 8px; font-weight: 400; font-size: 15px; margin: 12px 0 0; cursor: pointer; }
+.check-row.inline input { width: 18px; height: 18px; accent-color: var(--accent); }
 .list .check-row { flex-direction: row; align-items: center; gap: 10px; flex: 1; font-weight: 400; font-size: inherit; cursor: pointer; }
 .panel .empty { color: var(--muted); margin: 0; }
 
@@ -139,4 +142,4 @@ details[open] summary { margin-bottom: 12px; }
   .card p { margin: 0; }
 }
 .draw { display: grid; grid-template-columns: 1fr auto; gap: 12px; align-items: end; }
-.draw input { max-width: 120px; }
+.draw input[type="number"] { max-width: 120px; }

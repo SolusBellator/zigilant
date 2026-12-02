@@ -130,12 +130,15 @@
             <button class="primary" type="submit" data-i18n="draw"></button>
           </form>
           <p class="muted" id="fixed-info" hidden></p>
+          <label class="check-row inline"><input type="checkbox" id="share-murderers"> <span data-i18n="share_murderers"></span></label>
           <p>
             <button class="link-btn" id="pick-mode" type="button" data-i18n="pick_mode"></button>
-            <button class="link-btn" id="pick-cancel" type="button" data-i18n="pick_cancel" hidden></button>
+            <button class="secondary" id="pick-done" type="button" data-i18n="pick_done" hidden></button>
+            <button class="link-btn" id="pick-clear" type="button" data-i18n="pick_clear" hidden></button>
           </p>
         </div>
         <p class="muted actions" id="draw-note" data-i18n="draw_owner_only" hidden></p>
+        <p class="muted actions" id="share-state" data-i18n="share_state" hidden></p>
 
         <div class="actions" id="drawn-box" hidden>
           <p class="note" data-i18n="drawn_admin"></p>
@@ -198,13 +201,15 @@
         <ol class="steps">
           <li>Unter der Liste „Person ohne Handy hinzufügen“ und den Namen eingeben. Das geht auch, wenn der Beitritt geschlossen ist.</li>
           <li>Die Person bekommt einen Code wie <code>K7MQ-X2PA</code>. „Karten drucken“ druckt für alle ohne Handy eine Karte mit Name, Code und Anleitung. Die Karte gefaltet übergeben.</li>
-          <li>Nach der Auslosung öffnet die Person die Seite auf irgendeinem Handy, tippt auf „Kein eigenes Handy? Rolle mit Code ansehen“ und gibt den Code ein. Auf dem geliehenen Handy wird nichts gespeichert.</li>
+          <li>Nach der Auslosung öffnet die Person die Seite auf irgendeinem Handy, tippt auf „Code von der Spielleitung eingeben“ und gibt den Code ein. Auf dem geliehenen Handy wird nichts gespeichert.</li>
         </ol>
         <p>Ist eine Karte verloren, steht der Code auch in der Liste neben dem Namen.</p>
 
         <h3 id="de-auslosen">Auslosen</h3>
         <p>Gib an, wie viele Mörder es geben soll, und drück „Auslosen“. Es muss mindestens einen Mörder und mindestens eine andere Person geben.</p>
         <p>Mit „Einzelne Mörder festlegen“ kannst du Personen anhaken, die auf jeden Fall Mörder werden. Die übrigen werden unter allen anderen ausgelost. Hakst du so viele an, wie es Mörder geben soll, wird nichts ausgelost. Für die Mitspielenden sieht beides gleich aus.</p>
+        <p>Die Festlegung wird sofort gespeichert: Du kannst mit „Fertig“ zurück, den Beitritt schließen oder Personen hinzufügen und später auslosen. Festgelegte Personen sind in der Liste mit „festgelegt“ markiert. Das sehen nur du und der Hauptadmin, keine eingeladenen Spielleitungen. Mit der Auslosung wird die Markierung gelöscht, danach ist nicht mehr zu erkennen, wer festgelegt war.</p>
+        <p>Mit „Mörder dürfen sehen, wer die anderen Mörder sind“ bekommen Mörder bei ihrer Rolle einen Knopf „Andere Mörder anzeigen“. Wer es nicht wissen will, drückt ihn einfach nicht. Die Einstellung lässt sich nur vor der Auslosung ändern.</p>
         <p>Nach der Auslosung kann niemand mehr beitreten oder entfernt werden.</p>
         <p class="note">Der Zufall kommt vom Server, nicht vom Handy oder Browser: Das Betriebssystem liefert die Zufallszahlen, wie sie auch für Verschlüsselung verwendet werden. Beim Auslosen haben alle, die nicht festgelegt sind, die gleiche Chance.</p>
 
@@ -233,7 +238,7 @@
         <h3 id="de-probleme">Wenn etwas nicht klappt</h3>
         <ul>
           <li><strong>„Zu viele falsche Versuche“:</strong> Nach fünf falschen Passwörtern oder Codes in einer Minute ist das Gerät eine Minute gesperrt. Im WLAN eines Freizeitheims teilen sich alle Handys oft eine Adresse; dann sind alle zusammen betroffen. Der QR-Code hilft, Tippfehler zu vermeiden.</li>
-          <li><strong>Jemand hat den Tab geschlossen:</strong> Einfach die Seite im selben Browser wieder öffnen. In einem privaten Fenster geht das nicht; dann vor der Auslosung neu beitreten (und den alten Namen entfernen).</li>
+          <li><strong>Jemand ist aus dem Spiel geflogen:</strong> Jedes Handy merkt sich, in welchen Spielen es ist. Den QR-Code nochmal scannen oder den Code eingeben führt zurück, unter dem alten Namen; auch „Deine Spiele“ auf der Startseite. Hat das Handy das Spiel vergessen (privates Fenster, Browserdaten gelöscht), drück in der Liste ↻ „Neu verbinden“ neben dem Namen. Du bekommst einen Code, den die Person unter „Code von der Spielleitung eingeben“ eingibt; dann ist sie wieder drin, mit ihrem Namen und ihrer Rolle. Wo sie vorher angemeldet war, wird sie dabei abgemeldet. Wer seine Rolle schon gesehen hat, sieht sie dadurch nicht noch einmal.</li>
           <li><strong>Jemand hat seine Rolle verpasst:</strong> Sie kann nicht noch einmal angezeigt werden. Wer Mörder ist, siehst du mit „Mörder anzeigen“.</li>
           <li><strong>Das Spiel ist weg:</strong> Es wurde gelöscht, von Hand oder 12 Tage nach der letzten Nutzung.</li>
         </ul>
@@ -277,13 +282,15 @@
         <ol class="steps">
           <li>Below the list, use "Add a person without a phone" and enter the name. This also works while joining is closed.</li>
           <li>The person gets a code like <code>K7MQ-X2PA</code>. "Print cards" prints a card with name, code and instructions for everyone without a phone. Hand the card over folded.</li>
-          <li>After the draw, the person opens the site on any phone, taps "No phone of your own? See your role with a code" and enters the code. Nothing is saved on the borrowed phone.</li>
+          <li>After the draw, the person opens the site on any phone, taps "Enter a code from the game master" and enters the code. Nothing is saved on the borrowed phone.</li>
         </ol>
         <p>If a card gets lost, the code is also shown next to the name in the list.</p>
 
         <h3 id="en-draw">Drawing</h3>
         <p>Enter how many murderers there should be and press "Draw". There must be at least one murderer and at least one other person.</p>
         <p>"Choose some murderers" lets you tick people who will be murderers for sure. The rest is drawn among everyone else. If you tick as many as there are murderers, nothing is drawn. For the players, both look the same.</p>
+        <p>The choice is saved right away: you can go back with "Done", close joining or add people, and draw later. Chosen people are marked "chosen" in the list. Only you and the main admin see that, not invited game masters. The draw removes the mark, so afterwards nobody can tell who was chosen.</p>
+        <p>With "Murderers may see who the other murderers are", murderers get a "Show other murderers" button with their role. Whoever doesn't want to know simply doesn't press it. The setting can only be changed before the draw.</p>
         <p>After the draw, nobody can join or be removed.</p>
         <p class="note">The randomness comes from the server, not from a phone or browser: the operating system provides the random numbers, the same kind used for encryption. Everyone not chosen by hand has the same chance of being drawn.</p>
 
@@ -312,7 +319,7 @@
         <h3 id="en-problems">When something goes wrong</h3>
         <ul>
           <li><strong>"Too many wrong attempts":</strong> After five wrong passwords or codes within a minute, the device is blocked for a minute. On a camp Wi-Fi, all phones often share one address, so everyone is affected together. The QR code helps avoid typos.</li>
-          <li><strong>Someone closed the tab:</strong> Just open the site again in the same browser. That doesn't work in a private window; then join again before the draw (and remove the old name).</li>
+          <li><strong>Someone dropped out of the game:</strong> Every phone remembers which games it is in. Scanning the QR code again or entering the code leads back, under the old name; so does "Your games" on the start page. If the phone forgot the game (private window, cleared browser data), press ↻ "Reconnect" next to the name in the list. You get a code that the person enters under "Enter a code from the game master"; then they're back in, with their name and role. Wherever they were logged in before is logged out. Anyone who has already seen their role doesn't get to see it again this way.</li>
           <li><strong>Someone missed their role:</strong> It can't be shown again. "Show murderers" tells you whether they are a murderer.</li>
           <li><strong>The game is gone:</strong> It was deleted, by hand or 12 days after it was last used.</li>
         </ul>

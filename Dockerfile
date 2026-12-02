@@ -1,15 +1,22 @@
-# The binaries are built outside of Docker, for example:
-#   zig build -Dtarget=x86_64-linux-musl -Doptimize=ReleaseSafe -Dstrip=true -p dist/amd64
-#   zig build -Dtarget=aarch64-linux-musl -Doptimize=ReleaseSafe -Dstrip=true -p dist/arm64
-# See .github/workflows/ci.yml.
+# syntax=docker/dockerfile:1
 
-FROM --platform=$BUILDPLATFORM busybox:1.37 AS data
-RUN mkdir /data
+# Zig cross-compiles, so this stage runs on the build machine for every
+# platform of the image.
+FROM --platform=$BUILDPLATFORM alpine:3.21 AS build
+RUN apk add --no-cache curl minisign xz
+WORKDIR /src
+COPY build.zig build.zig.zon LICENSE ./
+COPY src src
+COPY web web
+COPY docker/build.sh /usr/local/bin/build-zigilant
+ARG TARGETARCH
+RUN --mount=type=cache,target=/opt/zig \
+    --mount=type=cache,target=/root/.cache/zig \
+    sh /usr/local/bin/build-zigilant && mkdir /data
 
 FROM scratch
-ARG TARGETARCH
-COPY --from=data --chown=65534:65534 /data /data
-COPY dist/${TARGETARCH}/bin/zigilant /zigilant
+COPY --from=build --chown=65534:65534 /data /data
+COPY --from=build /out/bin/zigilant /zigilant
 COPY web /web
 ENV ZIGILANT_PORT=8080 ZIGILANT_DATA=/data/games.json ZIGILANT_WEB=/web
 USER 65534:65534

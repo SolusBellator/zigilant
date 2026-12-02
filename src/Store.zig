@@ -49,6 +49,12 @@ pub const Player = struct {
     token: Token,
     /// Players without a phone look at their role on any device with this.
     personal: ?PersonalCode = null,
+    /// One-time code from the game master, for a player whose device
+    /// forgot the game (cleared data, private window).
+    rejoin: ?PersonalCode = null,
+    /// Chosen by hand to be a murderer in the next draw. Cleared by the
+    /// draw, so nobody can tell afterwards who was chosen.
+    chosen: bool = false,
     murderer: bool = false,
     seen: bool = false,
     /// When the role was first shown, in seconds; 0 once it was hidden.
@@ -73,6 +79,8 @@ pub const Game = struct {
     last_active: i64,
     /// Once everyone is in, so nobody can add names until the draw.
     closed: bool = false,
+    /// Murderers may look up who the other murderers are (if they want to).
+    share_murderers: bool = false,
     drawn: bool = false,
     next_id: u32 = 1,
     players: std.ArrayList(Player) = .empty,
@@ -119,6 +127,8 @@ pub const Error = Allocator.Error || error{
     TooManyAdmins,
     NoSuchAdmin,
     JoiningClosed,
+    NotShared,
+    HasPersonalCode,
 };
 
 gpa: Allocator,
@@ -227,6 +237,27 @@ pub fn setJoining(game: *Game, open: bool) Error!void {
     game.closed = !open;
 }
 
+/// Fixed once drawn: some may already have looked at their role.
+pub fn setShareMurderers(game: *Game, share: bool) Error!void {
+    if (game.drawn) return error.AlreadyDrawn;
+    game.share_murderers = share;
+}
+
+/// The other murderers, for a murderer while their role is shown. Only if
+/// the game allows it; whoever doesn't want to know just doesn't ask.
+pub fn otherMurderers(game: *Game, p: *const Player, now: i64, out: []*const Player) Error![]*const Player {
+    if (!game.drawn) return error.NotDrawn;
+    if (!game.share_murderers or !p.murderer) return error.NotShared;
+    if (!p.showing(now)) return error.AlreadySeen;
+    var n: usize = 0;
+    for (game.players.items) |*other| {
+        if (!other.murderer or other == p) continue;
+        out[n] = other;
+        n += 1;
+    }
+    return out[0..n];
+}
+
 pub fn gameByCode(store: *Store, code: []const u8) ?*Game {
     for (store.games.items) |game| {
         if (std.mem.eql(u8, &game.code, code)) return game;
@@ -282,8 +313,16 @@ fn addPlayer(store: *Store, game: *Game, name: []const u8, personal: ?PersonalCo
 
 pub const CodeError = Allocator.Error || error{ UnknownCode, TooManyAttempts };
 
-/// Dashes, spaces and case don't matter. `device` is the guesser's address.
-pub fn seatByPersonalCode(store: *Store, given: []const u8, device: []const u8, now: i64) CodeError!Seat {
+pub const CodeSeat = struct {
+    seat: Seat,
+    /// It was a rejoin code: the device takes the player's place for good,
+    /// and the code is used up.
+    rejoined: bool,
+};
+
+/// Finds a player by a personal or rejoin code. Dashes, spaces and case
+/// don't matter. `device` is the guesser's address.
+pub fn seatByPersonalCode(store: *Store, given: []const u8, device: []const u8, now: i64) CodeError!CodeSeat {
     if (store.wrong_personal_codes.blocked(device, now)) return error.TooManyAttempts;
     var typed: [8]u8 = undefined;
     var n: usize = 0;
@@ -295,14 +334,31 @@ pub fn seatByPersonalCode(store: *Store, given: []const u8, device: []const u8, 
     if (n == typed.len) {
         for (store.games.items) |game| {
             for (game.players.items) |*p| {
-                const code = p.personal orelse continue;
-                const stored = code[0..4].* ++ code[5..9].*;
-                if (std.crypto.timing_safe.eql([8]u8, stored, typed)) return .{ .game = game, .player = p };
+                const seat: Seat = .{ .game = game, .player = p };
+                if (codeMatches(p.personal, typed)) return .{ .seat = seat, .rejoined = false };
+                if (codeMatches(p.rejoin, typed)) {
+                    p.rejoin = null;
+                    return .{ .seat = seat, .rejoined = true };
+                }
             }
         }
     }
     try store.wrong_personal_codes.fail(store.gpa, device, now);
     return error.UnknownCode;
+}
+
+fn codeMatches(code: ?PersonalCode, typed: [8]u8) bool {
+    const c = code orelse return false;
+    return std.crypto.timing_safe.eql([8]u8, c[0..4].* ++ c[5..9].*, typed);
+}
+
+/// A one-time code to bring the player back on a device that forgot the
+/// game. Whatever device had them before is logged out, so a player is
+/// never on two devices; their role stays seen if it was.
+pub fn reconnect(store: *Store, p: *Player) Error!void {
+    if (p.personal != null) return error.HasPersonalCode;
+    p.token = store.newToken();
+    p.rejoin = store.newPersonalCode();
 }
 
 pub const RoomCodeError = Allocator.Error || error{ NoSuchGame, TooManyAttempts };
@@ -369,9 +425,34 @@ pub fn draw(store: *Store, game: *Game, count: usize, fixed: []const u32) Error!
         std.mem.swap(u32, &order[i], &order[j]);
     }
 
-    for (players) |*p| p.murderer = std.mem.findScalar(u32, fixed, p.id) != null;
+    for (players) |*p| {
+        p.murderer = std.mem.findScalar(u32, fixed, p.id) != null;
+        p.chosen = false;
+    }
     for (order[0..rest]) |i| players[i].murderer = true;
     game.drawn = true;
+}
+
+/// Replaces the players chosen for the next draw.
+pub fn choose(game: *Game, ids: []const u32) Error!void {
+    if (game.drawn) return error.AlreadyDrawn;
+    if (ids.len > 0 and ids.len >= game.players.items.len) return error.BadCount;
+    for (ids, 0..) |id, i| {
+        if (game.player(id) == null) return error.NoSuchPlayer;
+        if (std.mem.findScalar(u32, ids[0..i], id) != null) return error.BadCount;
+    }
+    for (game.players.items) |*p| p.chosen = std.mem.findScalar(u32, ids, p.id) != null;
+}
+
+/// The ids of the chosen players, for `draw`.
+pub fn chosenIds(game: *const Game, out: []u32) []u32 {
+    var n: usize = 0;
+    for (game.players.items) |p| {
+        if (!p.chosen) continue;
+        out[n] = p.id;
+        n += 1;
+    }
+    return out[0..n];
 }
 
 /// A role is shown only once, so nobody can prove their innocence later.
@@ -538,6 +619,7 @@ fn personalCodeExists(store: *const Store, code: PersonalCode) bool {
     for (store.games.items) |game| {
         for (game.players.items) |p| {
             if (p.personal != null and std.mem.eql(u8, &p.personal.?, &code)) return true;
+            if (p.rejoin != null and std.mem.eql(u8, &p.rejoin.?, &code)) return true;
         }
     }
     return false;
@@ -570,6 +652,8 @@ const SavedPlayer = struct {
     name: []const u8,
     token: []const u8,
     personal: ?[]const u8 = null,
+    rejoin: ?[]const u8 = null,
+    chosen: bool = false,
     murderer: bool,
     seen: bool,
     seen_at: i64 = 0,
@@ -582,6 +666,7 @@ const SavedGame = struct {
     /// Missing in files from before games were deleted automatically.
     last_active: ?i64 = null,
     closed: bool = false,
+    share_murderers: bool = false,
     drawn: bool,
     next_id: u32,
     players: []const SavedPlayer,
@@ -612,6 +697,8 @@ pub fn toJson(store: *const Store, arena: Allocator) Allocator.Error![]u8 {
                 .name = p.name,
                 .token = &p.token,
                 .personal = if (p.personal) |*code| code else null,
+                .rejoin = if (p.rejoin) |*code| code else null,
+                .chosen = p.chosen,
                 .murderer = p.murderer,
                 .seen = p.seen,
                 .seen_at = p.seen_at,
@@ -623,6 +710,7 @@ pub fn toJson(store: *const Store, arena: Allocator) Allocator.Error![]u8 {
             .round = game.round,
             .last_active = game.last_active,
             .closed = game.closed,
+            .share_murderers = game.share_murderers,
             .drawn = game.drawn,
             .next_id = game.next_id,
             .players = players,
@@ -642,6 +730,12 @@ pub fn toJson(store: *const Store, arena: Allocator) Allocator.Error![]u8 {
 }
 
 pub const LoadError = Allocator.Error || error{InvalidSaveFile};
+
+fn savedCode(text: ?[]const u8) LoadError!?PersonalCode {
+    const code = text orelse return null;
+    if (code.len != @sizeOf(PersonalCode)) return error.InvalidSaveFile;
+    return code[0..@sizeOf(PersonalCode)].*;
+}
 
 /// Replaces the store's games and admins with the ones in `json`.
 pub fn loadJson(store: *Store, json: []const u8, now: i64) LoadError!void {
@@ -669,6 +763,7 @@ pub fn loadJson(store: *Store, json: []const u8, now: i64) LoadError!void {
             .last_active = s.last_active orelse now,
             .owner = s.owner,
             .closed = s.closed,
+            .share_murderers = s.share_murderers,
             .drawn = s.drawn,
             .next_id = s.next_id,
         };
@@ -679,16 +774,16 @@ pub fn loadJson(store: *Store, json: []const u8, now: i64) LoadError!void {
         try game.access.appendSlice(store.gpa, s.access);
         for (s.players) |sp| {
             if (sp.token.len != @sizeOf(Token) or sp.id >= s.next_id) return error.InvalidSaveFile;
-            const personal: ?PersonalCode = if (sp.personal) |code| personal: {
-                if (code.len != @sizeOf(PersonalCode)) return error.InvalidSaveFile;
-                break :personal code[0..@sizeOf(PersonalCode)].*;
-            } else null;
+            const personal = try savedCode(sp.personal);
+            const rejoin = try savedCode(sp.rejoin);
             const name = try store.gpa.dupe(u8, sp.name);
             game.players.append(store.gpa, .{
                 .id = sp.id,
                 .name = name,
                 .token = sp.token[0..@sizeOf(Token)].*,
                 .personal = personal,
+                .rejoin = rejoin,
+                .chosen = sp.chosen,
                 .murderer = sp.murderer,
                 .seen = sp.seen,
                 .seen_at = sp.seen_at,
@@ -864,14 +959,46 @@ test "players without a phone use their personal code" {
     var typed: [8]u8 = undefined;
     for (typed[0..4], code[0..4]) |*t, c| t.* = std.ascii.toLower(c);
     for (typed[4..], code[5..]) |*t, c| t.* = std.ascii.toLower(c);
-    const seat = try store.seatByPersonalCode(&typed, "10.0.0.1", t0);
-    try testing.expectEqual(game, seat.game);
-    try testing.expectEqualStrings("Ben", seat.player.name);
-    try testing.expectEqual(ben, (try store.seatByPersonalCode(&code, "10.0.0.1", t0)).player);
+    const found = try store.seatByPersonalCode(&typed, "10.0.0.1", t0);
+    try testing.expectEqual(game, found.seat.game);
+    try testing.expectEqualStrings("Ben", found.seat.player.name);
+    try testing.expect(!found.rejoined);
+    try testing.expectEqual(ben, (try store.seatByPersonalCode(&code, "10.0.0.1", t0)).seat.player);
 
     try testing.expectError(error.UnknownCode, store.seatByPersonalCode("AAAA-AAAA", "10.0.0.1", t0));
     try testing.expectError(error.UnknownCode, store.seatByPersonalCode("", "10.0.0.1", t0));
     try testing.expectError(error.UnknownCode, store.seatByPersonalCode(&(code ++ "X".*), "10.0.0.1", t0));
+}
+
+test "a player whose device forgot the game comes back with a code" {
+    var prng: std.Random.DefaultPrng = undefined;
+    var store = testStore(&prng);
+    defer store.deinit();
+    const game = try store.createGame("", super_admin, t0);
+    _ = try store.join(game, "Anna");
+    _ = try store.join(game, "Ben");
+    _ = try store.addWithoutPhone(game, "Clara");
+    try store.draw(game, 1, &.{});
+    const anna = game.player(1).?;
+    _ = try reveal(game, anna, t0);
+    const old_token = anna.token;
+
+    try store.reconnect(anna);
+    const code = anna.rejoin.?;
+    // The old device is logged out right away.
+    try testing.expectEqual(null, store.seatByToken(&old_token));
+
+    const found = try store.seatByPersonalCode(&code, "10.0.0.1", t0 + 100);
+    try testing.expect(found.rejoined);
+    try testing.expectEqual(anna, found.seat.player);
+    try testing.expect(store.seatByToken(&anna.token) != null);
+    // Used up, and the role stays seen.
+    try testing.expectEqual(null, anna.rejoin);
+    try testing.expectError(error.UnknownCode, store.seatByPersonalCode(&code, "10.0.0.1", t0 + 100));
+    try testing.expectError(error.AlreadySeen, reveal(game, anna, t0 + 100));
+
+    // Players without a phone have their code already.
+    try testing.expectError(error.HasPersonalCode, store.reconnect(game.player(3).?));
 }
 
 test "guessing personal codes is limited" {
@@ -966,6 +1093,27 @@ test "chosen players are murderers for sure" {
     try testing.expect(game.drawn);
 }
 
+test "a choice is kept until the draw, then forgotten" {
+    var prng: std.Random.DefaultPrng = undefined;
+    var store = testStore(&prng);
+    defer store.deinit();
+    const game = try store.createGame("", super_admin, t0);
+    try addPlayers(&store, game, &.{ "A", "B", "C", "D" });
+
+    try choose(game, &.{ 2, 3 });
+    try testing.expect(game.player(2).?.chosen and game.player(3).?.chosen and !game.player(1).?.chosen);
+    try choose(game, &.{3});
+    try testing.expect(!game.player(2).?.chosen);
+    try testing.expectError(error.BadCount, choose(game, &.{ 1, 2, 3, 4 }));
+    try testing.expectError(error.NoSuchPlayer, choose(game, &.{9}));
+
+    var buf: [max_players]u32 = undefined;
+    try store.draw(game, 2, chosenIds(game, &buf));
+    try testing.expect(game.player(3).?.murderer);
+    for (game.players.items) |p| try testing.expect(!p.chosen);
+    try testing.expectError(error.AlreadyDrawn, choose(game, &.{1}));
+}
+
 test "the rest is drawn fairly among the others" {
     var prng: std.Random.DefaultPrng = undefined;
     var store = testStore(&prng);
@@ -1058,7 +1206,7 @@ test "save and load" {
     try testing.expectEqual(2, loaded.games.items.len);
     const g = loaded.gameByCode(&game.code).?;
     try testing.expectEqual(5, g.next_id);
-    try testing.expectEqualStrings("Dora", (try loaded.seatByPersonalCode(&dora, "10.0.0.1", t0)).player.name);
+    try testing.expectEqualStrings("Dora", (try loaded.seatByPersonalCode(&dora, "10.0.0.1", t0)).seat.player.name);
     try testing.expect(g.player(2).?.seen);
     try testing.expectEqual(t0, g.player(2).?.seen_at);
     try testing.expect(g.allows(1));
@@ -1127,6 +1275,40 @@ test "closing joining" {
     try testing.expectError(error.AlreadyDrawn, setJoining(game, true));
     try newRound(game);
     try testing.expect(!game.closed);
+}
+
+test "murderers may look up each other if the game allows it" {
+    var prng: std.Random.DefaultPrng = undefined;
+    var store = testStore(&prng);
+    defer store.deinit();
+    const game = try store.createGame("", super_admin, t0);
+    try addPlayers(&store, game, &.{ "A", "B", "C", "D" });
+    var out: [max_players]*const Player = undefined;
+
+    try setShareMurderers(game, true);
+    try store.draw(game, 2, &.{ 1, 3 });
+    try testing.expectError(error.AlreadyDrawn, setShareMurderers(game, false));
+    const a = game.player(1).?;
+
+    // Only while the role is shown.
+    try testing.expectError(error.AlreadySeen, otherMurderers(game, a, t0, &out));
+    _ = try reveal(game, a, t0);
+    const others = try otherMurderers(game, a, t0 + 5, &out);
+    try testing.expectEqual(1, others.len);
+    try testing.expectEqualStrings("C", others[0].name);
+    try testing.expectError(error.AlreadySeen, otherMurderers(game, a, t0 + show_seconds, &out));
+
+    // Never for someone who isn't a murderer.
+    const b = game.player(2).?;
+    _ = try reveal(game, b, t0);
+    try testing.expectError(error.NotShared, otherMurderers(game, b, t0 + 1, &out));
+
+    // Nor when the game doesn't allow it.
+    try newRound(game);
+    try setShareMurderers(game, false);
+    try store.draw(game, 2, &.{ 1, 3 });
+    _ = try reveal(game, a, t0 + 100);
+    try testing.expectError(error.NotShared, otherMurderers(game, a, t0 + 101, &out));
 }
 
 test "removing several players" {

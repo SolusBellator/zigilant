@@ -1,3 +1,7 @@
 *
-!dist/
+!build.zig
+!build.zig.zon
+!LICENSE
+!src/
 !web/
+!docker/
