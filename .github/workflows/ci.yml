@@ -1,6 +1,6 @@
-# Tests every push and pull request. When the version in build.zig.zon has
-# no release yet, a push to master also publishes the Docker image
-# (ghcr.io/<owner>/zigilant:<version> and :latest) and tags the release.
+# Tests every push and pull request. Only when the version in build.zig.zon
+# has no release yet does a push to master build and publish the Docker image
+# (ghcr.io/<owner>/zigilant:<version> and :latest) and tag the release.
 #
 # To release: bump .version in build.zig.zon and push to master.
 
@@ -66,16 +66,17 @@ jobs:
       - name: Test
         run: zig build test --summary all
 
+  # Only for a new version: an image is built to be published.
   image:
     name: Docker image
     needs: [check, test]
+    if: needs.check.outputs.new == 'true' && github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
     env:
       VERSION: ${{ needs.check.outputs.version }}
-      PUBLISH: ${{ needs.check.outputs.new == 'true' && github.ref == 'refs/heads/master' && github.event_name != 'pull_request' }}
     steps:
       # The Dockerfile builds the server itself, for both platforms.
       - uses: actions/checkout@v5
@@ -87,7 +88,6 @@ jobs:
       - uses: docker/setup-buildx-action@v4
 
       - uses: docker/login-action@v4
-        if: env.PUBLISH == 'true'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -97,7 +97,7 @@ jobs:
         with:
           context: .
           platforms: linux/amd64,linux/arm64
-          push: ${{ env.PUBLISH == 'true' }}
+          push: true
           tags: |
             ${{ steps.image.outputs.name }}:${{ env.VERSION }}
             ${{ steps.image.outputs.name }}:latest
@@ -108,7 +108,6 @@ jobs:
   release:
     name: Release
     needs: [check, image]
-    if: needs.check.outputs.new == 'true' && github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: write
