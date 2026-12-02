@@ -9,20 +9,14 @@ const manifest: struct {
     paths: []const []const u8,
 } = @import("build.zig.zon");
 
-/// "1.2" for 1.2.0, "1.2.3" otherwise.
-fn displayVersion(b: *std.Build) []const u8 {
-    const v = std.SemanticVersion.parse(manifest.version) catch @panic("build.zig.zon: invalid .version");
-    if (v.patch == 0 and v.pre == null) return b.fmt("{d}.{d}", .{ v.major, v.minor });
-    return manifest.version;
-}
-
 pub fn build(b: *std.Build) void {
+    _ = std.SemanticVersion.parse(manifest.version) catch @panic("build.zig.zon: invalid .version");
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
     const strip = b.option(bool, "strip", "Leave debug info out of the program");
 
     const options = b.addOptions();
-    options.addOption([]const u8, "version", displayVersion(b));
+    options.addOption([]const u8, "version", manifest.version);
 
     const mod = b.addModule("zigilant", .{
         .root_source_file = b.path("src/root.zig"),
