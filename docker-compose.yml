@@ -2,8 +2,10 @@ services:
   zigilant:
     image: ghcr.io/solusbellator/zigilant:latest
     restart: unless-stopped
+    # Only reachable from this machine, i.e. through the reverse proxy: the
+    # limits on wrong guesses trust the client address it passes on.
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     # Copy .env.example to .env and set the password there.
     env_file: .env
     volumes:

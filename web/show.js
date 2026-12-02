@@ -2,6 +2,7 @@
 
 const code = (new URLSearchParams(location.search).get("code") || "").replace(/\s/g, "");
 let game = null;
+let etag = null;
 
 function render() {
   $("join-info").hidden = !game || game.drawn;
@@ -17,13 +18,19 @@ function render() {
 }
 
 async function refresh() {
-  if (!/^\d{6}$/.test(code)) return showError("no_such_game");
-  const res = await api("GET", "/api/public?code=" + code);
+  if (!/^\d{6}$/.test(code)) {
+    showError("no_such_game");
+    return false;
+  }
+  const res = await api("GET", waitFor("/api/public?code=" + code, etag));
   if (!res.ok) {
     game = null;
+    etag = null;
     showError(res.data.error);
-    return render();
+    render();
+    return false;
   }
+  etag = res.etag;
   showError(null);
   if (!game) {
     const link = location.origin + "/?code=" + code;
@@ -40,4 +47,4 @@ function showError(code) {
 }
 
 onLanguage = render;
-poll(refresh, 3000);
+poll(refresh);

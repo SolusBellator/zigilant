@@ -21,6 +21,7 @@ let admins = [];
 let code = null; // the open game
 let game = null;
 let poller = null;
+let etag = null; // of the last answer, to wait for the next change
 let picking = false;
 let showMurderers = false;
 const selected = new Set();
@@ -146,33 +147,35 @@ function updatePick() {
   $("pick").disabled = selected.size === 0 || selected.size >= game.players.length;
 }
 
-async function refresh() {
-  if (session == null) return;
-  if (code == null) {
-    const res = await call("GET", "/api/games");
-    if (failed(res)) return;
-    games = res.data;
-  } else {
-    const res = await call("GET", "/api/game?code=" + code);
-    if (res.status === 404) {
-      showError("no_such_game");
-      return closeGame();
-    }
-    if (failed(res)) return;
-    game = res.data;
+/** wait: hold the request until something changes (see waitFor). */
+async function refresh(wait = true) {
+  if (session == null) return false;
+  const asked = code;
+  const res = await call("GET", waitFor(code == null ? "/api/games" : "/api/game?code=" + code, wait ? etag : null));
+  // Another game (or the list) was opened meanwhile.
+  if (code !== asked || session == null) return true;
+  if (code != null && res.status === 404) {
+    showError("no_such_game");
+    closeGame();
+    return true;
   }
+  if (failed(res)) return false;
+  etag = res.etag;
+  if (code == null) games = res.data; else game = res.data;
+
   if (account.super) {
     const list = await call("GET", "/api/admins");
     if (list.ok) admins = list.data;
   }
   showError(null);
   render();
+  return true;
 }
 
 /** For calls that return the new game state. */
 async function change(path, body) {
   const res = await call("POST", path, { code, ...body });
-  if (failed(res)) return refresh();
+  if (failed(res)) return refresh(false);
   showError(null);
   game = res.data;
   render();
@@ -180,7 +183,8 @@ async function change(path, body) {
 
 function startPolling() {
   if (poller) poller.stop();
-  poller = poll(refresh, 3000);
+  etag = null;
+  poller = poll(refresh);
 }
 
 function route() {
@@ -234,7 +238,7 @@ function removePlayer(p) {
 async function removeAdmin(a) {
   if (!confirm(t().remove_admin_confirm(a.name))) return;
   const res = await call("POST", "/api/admins/remove", { id: a.id });
-  if (!failed(res)) refresh();
+  if (!failed(res)) refresh(false);
 }
 
 $("login-form").onsubmit = async (e) => {
@@ -279,7 +283,7 @@ $("add-admin-form").onsubmit = async (e) => {
   $("new-password-for").textContent = t().password_for(res.data.name);
   $("new-password-value").textContent = res.data.password;
   $("new-password").hidden = false;
-  refresh();
+  refresh(false);
 };
 
 $("add-form").onsubmit = async (e) => {

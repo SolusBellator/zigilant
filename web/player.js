@@ -10,6 +10,7 @@ let role = null; // only set while the role is on screen
 let hideAt = 0;
 let countdown = null;
 let poller = null;
+let etag = null; // of the last answer, to wait for the next change
 
 const views = ["join-view", "code-view", "wait-view", "drawn-view", "role-view", "seen-view"];
 
@@ -77,27 +78,36 @@ function forget() {
 }
 
 async function refresh() {
-  if (!token) return;
-  const res = await api("GET", "/api/me", token);
+  if (!token) return false;
+  const asked = token;
+  const res = await api("GET", waitFor("/api/me", etag), token);
+  // Someone else's code was entered (or the game left) meanwhile.
+  if (token !== asked) return true;
   if (res.status === 401) {
     forget();
-    return showError("unknown_token");
+    showError("unknown_token");
+    return false;
   }
-  if (!res.ok) return showError(res.data.error);
+  if (!res.ok) {
+    showError(res.data.error);
+    return false;
+  }
+  etag = res.etag;
   showError(null);
   // A new round: the role on screen is no longer valid.
   if (me && res.data.round !== me.round) stopRole();
   me = res.data;
   // Someone with a personal code checks once; everyone else keeps watching
   // for the draw and for new rounds.
-  if (borrowed) poller.stop();
+  if (borrowed && poller) poller.stop();
   if (me.state === "showing" && role === null) return reveal();
   render();
 }
 
 function startPolling() {
   if (poller) poller.stop();
-  poller = poll(refresh, 3000);
+  etag = null;
+  poller = poll(refresh);
 }
 
 async function reveal() {
@@ -167,6 +177,7 @@ $("code-form").onsubmit = async (e) => {
   token = res.data.token;
   me = null;
   stopRole();
+  etag = null;
   refresh();
 };
 

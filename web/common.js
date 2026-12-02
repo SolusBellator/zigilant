@@ -243,7 +243,7 @@ function errorText(code) {
   return t().errors[code] || t().errors.other;
 }
 
-/** Resolves to { ok, status, data }; data.error holds the error code. */
+/** Resolves to { ok, status, data, etag }; data.error holds the error code. */
 async function api(method, path, token, body) {
   const headers = {};
   if (token) headers.Authorization = "Bearer " + token;
@@ -253,10 +253,19 @@ async function api(method, path, token, body) {
     let data = {};
     try { data = await res.json(); } catch {}
     if (!res.ok && !data.error) data.error = "other";
-    return { ok: res.ok, status: res.status, data };
+    return { ok: res.ok, status: res.status, data, etag: res.headers.get("etag") };
   } catch {
     return { ok: false, status: 0, data: { error: "network" } };
   }
+}
+
+/**
+ * Adds "wait" to a GET path: the server answers once the answer differs
+ * from the one with this ETag, or after 25 seconds.
+ */
+function waitFor(path, etag) {
+  if (!etag) return path;
+  return path + (path.includes("?") ? "&" : "?") + "wait=" + encodeURIComponent(etag);
 }
 
 function formatCode(code) {
@@ -268,25 +277,31 @@ function formatDate(seconds) {
   return new Date(seconds * 1000).toLocaleDateString(lang === "de" ? "de-DE" : "en-GB");
 }
 
-/** Calls `fn` now and then every few seconds while the page is visible. */
-function poll(fn, ms) {
-  let timer = null;
+/**
+ * Calls `fn` again as soon as it returns, while the page is visible. `fn`
+ * makes a waiting request (see `waitFor`), so this only asks the server when
+ * something changed or every 25 seconds. If `fn` returns false (an error),
+ * it waits a few seconds before trying again.
+ */
+function poll(fn) {
   let stopped = false;
-  const tick = async () => {
-    clearTimeout(timer);
-    await fn();
-    if (!stopped && !document.hidden) timer = setTimeout(tick, ms);
+  let running = false;
+  const loop = async () => {
+    if (running) return;
+    running = true;
+    while (!stopped && !document.hidden) {
+      if ((await fn()) === false && !stopped) await new Promise((done) => setTimeout(done, 3000));
+    }
+    running = false;
   };
-  const onVisible = () => { if (!stopped && !document.hidden) tick(); };
+  const onVisible = () => { if (!document.hidden) loop(); };
   document.addEventListener("visibilitychange", onVisible);
-  tick();
+  loop();
   return {
     stop() {
       stopped = true;
-      clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisible);
     },
-    now: tick,
   };
 }
 

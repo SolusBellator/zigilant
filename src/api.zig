@@ -18,6 +18,8 @@ pub const Request = struct {
     body: []const u8 = "",
     /// Unix time in seconds.
     now: i64,
+    /// The client's IP address, for limiting wrong guesses.
+    device: []const u8 = "",
 };
 
 pub const Response = struct {
@@ -194,7 +196,7 @@ const Context = struct {
     /// For the join page on the projector: nothing secret, not even names.
     fn publicState(ctx: *Context) !Response {
         const code = try queryParam(ctx.arena, ctx.req.query, "code") orelse return badRequest(ctx.arena);
-        const game = ctx.store.gameByCode(code) orelse return fail(ctx.arena, .not_found, "no_such_game");
+        const game = ctx.store.gameByRoomCode(code, ctx.req.device, ctx.req.now) catch |e| return roomCodeError(ctx.arena, e);
         ctx.touch(game);
         return ok(ctx.arena, .{
             .code = &game.code,
@@ -215,7 +217,7 @@ const Context = struct {
 
     fn login(ctx: *Context) !Response {
         const body = ctx.parse(struct { password: []const u8 }) orelse return badRequest(ctx.arena);
-        const session = ctx.store.login(ctx.config.password, body.password, ctx.req.now) catch |e| return switch (e) {
+        const session = ctx.store.login(ctx.config.password, body.password, ctx.req.device, ctx.req.now) catch |e| return switch (e) {
             error.OutOfMemory => error.OutOfMemory,
             error.WrongPassword => fail(ctx.arena, .forbidden, "wrong_password"),
             error.TooManyAttempts => fail(ctx.arena, .too_many_requests, "too_many_attempts"),
@@ -250,7 +252,7 @@ const Context = struct {
                 .round = g.round,
                 .players = g.players.items.len,
                 .drawn = g.drawn,
-                .deleted_at = g.last_active + Store.keep_seconds,
+                .deleted_at = g.deletedAt(),
             });
         }
         return ok(ctx.arena, games.items, false);
@@ -280,7 +282,7 @@ const Context = struct {
             .title = game.title,
             .round = game.round,
             .drawn = game.drawn,
-            .deleted_at = game.last_active + Store.keep_seconds,
+            .deleted_at = game.deletedAt(),
             .players = players,
             // Only the super admin manages who else may run the game.
             .access = if (is_super) game.access.items else null,
@@ -363,7 +365,7 @@ const Context = struct {
         for (body.code) |c| {
             if (c != ' ') try code.append(ctx.arena, c);
         }
-        const game = ctx.store.gameByCode(code.items) orelse return fail(ctx.arena, .not_found, "no_such_game");
+        const game = ctx.store.gameByRoomCode(code.items, ctx.req.device, ctx.req.now) catch |e| return roomCodeError(ctx.arena, e);
         ctx.touch(game);
         const p = ctx.store.join(game, body.name) catch |e| return storeError(ctx.arena, e);
         return ok(ctx.arena, .{ .token = &p.token }, true);
@@ -373,7 +375,8 @@ const Context = struct {
     /// borrowed device.
     fn usePersonalCode(ctx: *Context) !Response {
         const body = ctx.parse(struct { code: []const u8 }) orelse return badRequest(ctx.arena);
-        const seat = ctx.store.seatByPersonalCode(body.code, ctx.req.now) catch |e| return switch (e) {
+        const seat = ctx.store.seatByPersonalCode(body.code, ctx.req.device, ctx.req.now) catch |e| return switch (e) {
+            error.OutOfMemory => error.OutOfMemory,
             error.UnknownCode => fail(ctx.arena, .not_found, "unknown_code"),
             error.TooManyAttempts => fail(ctx.arena, .too_many_requests, "too_many_attempts"),
         };
@@ -425,7 +428,7 @@ const Context = struct {
     }
 };
 
-fn queryParam(arena: Allocator, query: []const u8, name: []const u8) Allocator.Error!?[]u8 {
+pub fn queryParam(arena: Allocator, query: []const u8, name: []const u8) Allocator.Error!?[]u8 {
     var pairs = std.mem.splitScalar(u8, query, '&');
     while (pairs.next()) |pair| {
         const eq = std.mem.findScalar(u8, pair, '=') orelse continue;
@@ -453,6 +456,14 @@ fn fail(arena: Allocator, status: Status, code: []const u8) Allocator.Error!Resp
 
 fn badRequest(arena: Allocator) Allocator.Error!Response {
     return fail(arena, .bad_request, "bad_request");
+}
+
+fn roomCodeError(arena: Allocator, err: Store.RoomCodeError) Allocator.Error!Response {
+    return switch (err) {
+        error.OutOfMemory => error.OutOfMemory,
+        error.NoSuchGame => fail(arena, .not_found, "no_such_game"),
+        error.TooManyAttempts => fail(arena, .too_many_requests, "too_many_attempts"),
+    };
 }
 
 fn storeError(arena: Allocator, err: Store.Error) Allocator.Error!Response {
@@ -688,7 +699,7 @@ test "game masters only see the games they were given" {
     try testing.expectEqual(Status.not_found, (try t.call(.GET, game_y, lena, "")).status);
     try testing.expectEqual(Status.not_found, (try t.call(.POST, "/api/game/draw", lena, draw_z)).status);
     try testing.expectEqualStrings(
-        try t.print("[{{\"code\":\"{s}\",\"title\":\"Lenas Spiel\",\"round\":1,\"players\":0,\"drawn\":false,\"deleted_at\":{d}}}]", .{ own, t.now + Store.keep_seconds }),
+        try t.print("[{{\"code\":\"{s}\",\"title\":\"Lenas Spiel\",\"round\":1,\"players\":0,\"drawn\":false,\"deleted_at\":{d}}}]", .{ own, @divFloor(t.now, 86400) * 86400 + Store.keep_seconds }),
         (try t.call(.GET, "/api/games", lena, "")).body,
     );
 
@@ -801,8 +812,21 @@ test "wrong passwords" {
 
     try testing.expectEqual(Status.forbidden, (try t.call(.POST, "/api/login", null, "{\"password\":\"falsch\"}")).status);
     try testing.expectEqual(Status.forbidden, (try t.call(.POST, "/api/login", null, "{\"password\":\"\"}")).status);
-    for (1..Store.max_failed_logins) |_| _ = try t.call(.POST, "/api/login", null, "{\"password\":\"falsch\"}");
+    for (2..Store.Attempts.max_per_minute) |_| _ = try t.call(.POST, "/api/login", null, "{\"password\":\"falsch\"}");
     try testing.expectEqual(Status.too_many_requests, (try t.call(.POST, "/api/login", null, "{\"password\":\"geheim\"}")).status);
+}
+
+test "guessing room codes is limited" {
+    var t: TestApi = undefined;
+    t.init();
+    defer t.deinit();
+    const code = try t.createGame(try t.login("geheim"), "Camp");
+
+    for (0..Store.Attempts.max_per_minute) |_| {
+        try testing.expectEqual(Status.not_found, (try t.call(.GET, "/api/public?code=000000", null, "")).status);
+    }
+    const join = try t.print("{{\"code\":\"{s}\",\"name\":\"Anna\"}}", .{code});
+    try testing.expectEqual(Status.too_many_requests, (try t.call(.POST, "/api/join", null, join)).status);
 }
 
 test "the public view shows no names" {

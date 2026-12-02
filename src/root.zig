@@ -5,6 +5,7 @@ pub const version = @import("build_options").version;
 
 test {
     _ = Store;
+    _ = @import("Attempts.zig");
     _ = api;
     _ = qr;
 }
