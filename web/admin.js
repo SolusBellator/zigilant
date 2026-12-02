@@ -1,61 +1,90 @@
 "use strict";
 
-let config = { password: false };
-let token = null;
+// Only for this tab: closing it logs out.
+const tab = {
+  get() { try { return sessionStorage.getItem("zigilant.session"); } catch { return null; } },
+  set(value) {
+    try {
+      if (value == null) sessionStorage.removeItem("zigilant.session");
+      else sessionStorage.setItem("zigilant.session", value);
+    } catch {}
+  },
+};
+
+// Games used to be remembered in the browser; that list is gone for good.
+store.set("admin", null);
+
+let session = tab.get();
+let account = null; // { super, name }
+let games = [];
+let admins = [];
+let code = null; // the open game
 let game = null;
 let poller = null;
 let picking = false;
 let showMurderers = false;
 const selected = new Set();
 
-function savedGames() {
-  try { return JSON.parse(store.get("admin")) || []; } catch { return []; }
+function showError(error) {
+  $("error").hidden = error == null;
+  if (error != null) $("error").textContent = errorText(error);
 }
 
-function saveGames(games) {
-  store.set("admin", JSON.stringify(games));
+/** Like `api`, but logged-out answers lead back to the login. */
+async function call(method, path, body) {
+  const res = await api(method, path, session, body);
+  if (res.status === 401) {
+    logout(false);
+    showError("not_logged_in");
+  }
+  return res;
 }
 
-function remember(admin, code, title) {
-  const games = savedGames().filter((g) => g.admin !== admin);
-  games.unshift({ admin, code, title });
-  saveGames(games);
-}
-
-function forgetGame(admin) {
-  saveGames(savedGames().filter((g) => g.admin !== admin));
-}
-
-function showError(code) {
-  $("error").hidden = code == null;
-  if (code != null) $("error").textContent = errorText(code);
+/** Shows the error, unless `call` already went back to the login. */
+function failed(res) {
+  if (res.ok) return false;
+  if (res.status !== 401) showError(res.data.error);
+  return true;
 }
 
 function render() {
-  $("start-view").hidden = token != null;
-  $("game-view").hidden = token == null || game == null;
-  if (token == null) return renderStart();
-  if (game != null) renderGame();
+  const loggedIn = session != null && account != null;
+  $("login-view").hidden = session != null;
+  $("account").hidden = !loggedIn;
+  $("games-view").hidden = !loggedIn || code != null;
+  $("game-view").hidden = !loggedIn || code == null || game == null;
+  if (!loggedIn) return;
+  $("logged-in-as").textContent = t().logged_in_as(account.super ? t().super_admin : account.name);
+  if (code == null) renderGames(); else if (game != null) renderGame();
 }
 
-function renderStart() {
-  const games = savedGames();
+function renderGames() {
   $("no-games").hidden = games.length > 0;
   $("games").hidden = games.length === 0;
   $("games").replaceChildren(...games.map((g) => h("li", null,
-    h("a", { class: "name", href: "#" + g.admin }, g.title || formatCode(g.code)),
+    h("a", { class: "name", href: "#" + g.code }, g.title || formatCode(g.code)),
     h("span", { class: "seen" }, formatCode(g.code)),
-    h("button", { class: "secondary", type: "button", onclick: () => { forgetGame(g.admin); render(); } }, t().forget),
+    h("span", { class: "seen" }, g.drawn ? t().drawn_tag : t().players(g.players)),
   )));
-  $("password-label").hidden = !config.password;
+
+  $("admins-panel").hidden = !account.super;
+  if (account.super) {
+    $("no-admins").hidden = admins.length > 0;
+    $("admins").hidden = admins.length === 0;
+    $("admins").replaceChildren(...admins.map((a) => h("li", null,
+      h("span", { class: "name" }, a.name),
+      h("button", {
+        class: "remove", type: "button", title: t().remove, "aria-label": t().remove + ": " + a.name,
+        onclick: () => removeAdmin(a),
+      }, "✕"),
+    )));
+  }
 }
 
 function renderGame() {
   $("game-title").textContent = game.title || formatCode(game.code);
   $("code").textContent = formatCode(game.code);
   $("show-link").href = "show?code=" + game.code;
-  $("admin-link").href = location.href;
-  $("admin-link").textContent = location.href;
 
   const players = game.players;
   $("player-count").textContent = t().players(players.length);
@@ -84,6 +113,17 @@ function renderGame() {
     return item;
   }));
 
+  $("access-panel").hidden = !account.super;
+  if (account.super) {
+    $("no-access").hidden = admins.length > 0;
+    $("access").hidden = admins.length === 0;
+    $("access").replaceChildren(...admins.map((a) => {
+      const box = h("input", { type: "checkbox", "aria-label": a.name, checked: game.access.includes(a.id) });
+      box.onchange = () => change("/api/game/access", { admin: a.id, allowed: box.checked });
+      return h("li", null, h("label", { class: "check-row" }, box, h("span", { class: "name" }, a.name)));
+    }));
+  }
+
   $("draw-box").hidden = game.drawn || picking;
   $("pick-box").hidden = game.drawn || !picking;
   $("drawn-box").hidden = !game.drawn;
@@ -101,71 +141,139 @@ function updatePick() {
 }
 
 async function refresh() {
-  if (token == null) return;
-  const res = await api("GET", "/api/game", token);
-  if (res.status === 401) {
-    forgetGame(token);
-    showError("unknown_token");
-    return close();
+  if (session == null) return;
+  if (code == null) {
+    const res = await call("GET", "/api/games");
+    if (failed(res)) return;
+    games = res.data;
+  } else {
+    const res = await call("GET", "/api/game?code=" + code);
+    if (res.status === 404) {
+      showError("no_such_game");
+      return closeGame();
+    }
+    if (failed(res)) return;
+    game = res.data;
   }
-  if (!res.ok) return showError(res.data.error);
+  if (account.super) {
+    const list = await call("GET", "/api/admins");
+    if (list.ok) admins = list.data;
+  }
   showError(null);
-  game = res.data;
-  remember(token, game.code, game.title);
   render();
 }
 
 /** For calls that return the new game state. */
 async function change(path, body) {
-  const res = await api("POST", path, token, body);
-  if (!res.ok) {
-    showError(res.data.error);
-    return refresh();
-  }
+  const res = await call("POST", path, { code, ...body });
+  if (failed(res)) return refresh();
   showError(null);
   game = res.data;
   render();
 }
 
-function open(admin) {
+function startPolling() {
   if (poller) poller.stop();
-  token = admin;
-  game = null;
-  picking = false;
-  showMurderers = false;
-  selected.clear();
-  render();
   poller = poll(refresh, 3000);
 }
 
-function close() {
-  if (poller) poller.stop();
-  token = null;
-  game = null;
-  if (location.hash) history.replaceState(null, "", location.pathname);
+function route() {
+  const hash = location.hash.slice(1);
+  const next = /^\d{6}$/.test(hash) ? hash : null;
+  if (next !== code) {
+    code = next;
+    game = null;
+    picking = false;
+    showMurderers = false;
+    selected.clear();
+  }
   render();
+  if (account != null) startPolling();
 }
 
-function route() {
-  const admin = location.hash.slice(1);
-  if (admin) open(admin); else close();
+function closeGame() {
+  history.replaceState(null, "", location.pathname);
+  route();
+}
+
+async function start() {
+  if (session == null) return render();
+  const res = await call("GET", "/api/session");
+  if (failed(res)) {
+    // The server may just be unreachable for a moment.
+    if (session != null) setTimeout(start, 3000);
+    return render();
+  }
+  account = res.data;
+  route();
+}
+
+function logout(tellServer) {
+  if (tellServer && session) api("POST", "/api/logout", session);
+  if (poller) poller.stop();
+  session = null;
+  account = null;
+  games = [];
+  admins = [];
+  game = null;
+  tab.set(null);
+  $("new-password").hidden = true;
+  render();
 }
 
 function removePlayer(p) {
   if (confirm(t().remove_confirm(p.name))) change("/api/game/remove", { id: p.id });
 }
 
+async function removeAdmin(a) {
+  if (!confirm(t().remove_admin_confirm(a.name))) return;
+  const res = await call("POST", "/api/admins/remove", { id: a.id });
+  if (!failed(res)) refresh();
+}
+
+$("login-form").onsubmit = async (e) => {
+  e.preventDefault();
+  const button = e.submitter;
+  button.disabled = true;
+  const res = await api("POST", "/api/login", null, { password: $("password").value });
+  button.disabled = false;
+  if (!res.ok) return showError(res.data.error);
+  showError(null);
+  $("password").value = "";
+  session = res.data.token;
+  tab.set(session);
+  account = { super: res.data.super, name: res.data.name };
+  route();
+};
+
+$("logout").onclick = () => logout(true);
+
 $("create-form").onsubmit = async (e) => {
   e.preventDefault();
   const button = e.submitter;
   button.disabled = true;
-  const res = await api("POST", "/api/games", null, { title: $("title").value, password: $("password").value });
+  const res = await call("POST", "/api/games", { title: $("title").value });
   button.disabled = false;
-  if (!res.ok) return showError(res.data.error);
+  if (failed(res)) return;
   showError(null);
   $("title").value = "";
-  remember(res.data.admin, res.data.code, "");
-  location.hash = res.data.admin;
+  location.hash = res.data.code;
+};
+
+$("add-admin-form").onsubmit = async (e) => {
+  e.preventDefault();
+  const button = e.submitter;
+  button.disabled = true;
+  const res = await call("POST", "/api/admins", { name: $("admin-name").value });
+  button.disabled = false;
+  if (res.data.error === "name_taken") return showError("admin_name_taken");
+  if (failed(res)) return;
+  showError(null);
+  $("admin-name").value = "";
+  $("new-password-for").textContent = t().password_for(res.data.name);
+  $("new-password-value").textContent = res.data.password;
+  $("new-password").hidden = false;
+  refresh();
 };
 
 $("draw-form").onsubmit = (e) => {
@@ -181,21 +289,14 @@ $("pick").onclick = () => {
 };
 
 $("toggle-murderers").onclick = () => { showMurderers = !showMurderers; render(); };
-$("back").onclick = () => { location.hash = ""; };
+$("back").onclick = closeGame;
 
 $("delete").onclick = async () => {
   if (!confirm(t().delete_confirm)) return;
-  const res = await api("POST", "/api/game/delete", token);
-  if (!res.ok && res.status !== 401) return showError(res.data.error);
-  forgetGame(token);
-  close();
+  const res = await call("POST", "/api/game/delete", { code });
+  if (!failed(res)) closeGame();
 };
 
-window.addEventListener("hashchange", route);
+window.addEventListener("hashchange", () => { $("new-password").hidden = true; route(); });
 onLanguage = render;
-
-api("GET", "/api/config").then((res) => {
-  if (res.ok) config = res.data;
-  render();
-});
-route();
+start();

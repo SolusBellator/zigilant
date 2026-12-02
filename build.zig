@@ -29,6 +29,8 @@ pub fn build(b: *std.Build) void {
         .target = target,
     });
     mod.addOptions("build_options", options);
+    // The Zig logo in the middle of the QR codes.
+    mod.addAnonymousImport("icon.svg", .{ .root_source_file = b.path("web/icon.svg") });
 
     const exe = b.addExecutable(.{
         .name = "zigilant",

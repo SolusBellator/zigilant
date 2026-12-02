@@ -1,4 +1,5 @@
-//! All games. Not thread-safe: the server holds a lock around every call.
+//! All games and admins. Not thread-safe: the server holds a lock around
+//! every call.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -13,9 +14,31 @@ pub const code_len = 6;
 /// How long a role can be shown again after it was first shown, in case
 /// the screen locks or the browser reloads the page.
 pub const show_seconds = 30;
+pub const max_admins = 20;
+pub const session_seconds = 12 * 60 * 60;
+/// Failed logins allowed per minute, for all admins together.
+pub const max_failed_logins = 10;
 
 pub const Code = [code_len]u8;
 pub const Token = [32]u8;
+pub const Hash = [std.crypto.hash.sha2.Sha256.digest_length]u8;
+/// Four groups of four, e.g. "k7mq-x2pa-9tfe-wn4h".
+pub const Password = [19]u8;
+
+/// The admin with the password from the environment.
+pub const super_admin: u32 = 0;
+
+pub const Admin = struct {
+    id: u32,
+    name: []u8,
+    hash: Hash,
+};
+
+pub const Session = struct {
+    token: Token,
+    admin: u32,
+    expires: i64,
+};
 
 pub const Player = struct {
     id: u32,
@@ -38,11 +61,16 @@ pub const Player = struct {
 
 pub const Game = struct {
     code: Code,
-    admin: Token,
     title: []u8,
     drawn: bool = false,
     next_id: u32 = 1,
     players: std.ArrayList(Player) = .empty,
+    /// The admins besides the super admin who may see and run the game.
+    access: std.ArrayList(u32) = .empty,
+
+    pub fn allows(game: *const Game, admin: u32) bool {
+        return admin == super_admin or std.mem.findScalar(u32, game.access.items, admin) != null;
+    }
 
     pub fn player(game: *Game, id: u32) ?*Player {
         for (game.players.items) |*p| {
@@ -63,11 +91,19 @@ pub const Error = Allocator.Error || error{
     AlreadySeen,
     BadCount,
     NoSuchPlayer,
+    TooManyAdmins,
+    NoSuchAdmin,
 };
 
 gpa: Allocator,
 random: std.Random,
 games: std.ArrayList(*Game) = .empty,
+admins: std.ArrayList(Admin) = .empty,
+next_admin_id: u32 = super_admin + 1,
+// Not saved: a restart logs everyone out.
+sessions: std.ArrayList(Session) = .empty,
+failed_logins: [max_failed_logins]i64 = @splat(std.math.minInt(i64)),
+next_failed_login: usize = 0,
 
 pub fn init(gpa: Allocator, random: std.Random) Store {
     return .{ .gpa = gpa, .random = random };
@@ -76,17 +112,22 @@ pub fn init(gpa: Allocator, random: std.Random) Store {
 pub fn deinit(store: *Store) void {
     for (store.games.items) |game| store.freeGame(game);
     store.games.deinit(store.gpa);
+    for (store.admins.items) |a| store.gpa.free(a.name);
+    store.admins.deinit(store.gpa);
+    store.sessions.deinit(store.gpa);
     store.* = undefined;
 }
 
 fn freeGame(store: *Store, game: *Game) void {
     for (game.players.items) |p| store.gpa.free(p.name);
     game.players.deinit(store.gpa);
+    game.access.deinit(store.gpa);
     store.gpa.free(game.title);
     store.gpa.destroy(game);
 }
 
-pub fn createGame(store: *Store, title: []const u8) Error!*Game {
+/// The admin who creates a game may run it.
+pub fn createGame(store: *Store, title: []const u8, creator: u32) Error!*Game {
     if (store.games.items.len >= max_games) return error.TooManyGames;
     const clean = cleanText(title, max_title_len, true) orelse return error.TitleInvalid;
 
@@ -94,12 +135,20 @@ pub fn createGame(store: *Store, title: []const u8) Error!*Game {
     errdefer store.gpa.destroy(game);
     game.* = .{
         .code = store.newCode(),
-        .admin = store.newToken(),
         .title = try store.gpa.dupe(u8, clean),
     };
     errdefer store.gpa.free(game.title);
+    if (creator != super_admin) try game.access.append(store.gpa, creator);
+    errdefer game.access.deinit(store.gpa);
     try store.games.append(store.gpa, game);
     return game;
+}
+
+pub fn setAccess(store: *Store, game: *Game, admin: u32, allowed: bool) Error!void {
+    if (store.adminName(admin) == null) return error.NoSuchAdmin;
+    const index = std.mem.findScalar(u32, game.access.items, admin);
+    if (allowed and index == null) try game.access.append(store.gpa, admin);
+    if (!allowed and index != null) _ = game.access.swapRemove(index.?);
 }
 
 pub fn deleteGame(store: *Store, game: *Game) void {
@@ -115,14 +164,6 @@ pub fn deleteGame(store: *Store, game: *Game) void {
 pub fn gameByCode(store: *Store, code: []const u8) ?*Game {
     for (store.games.items) |game| {
         if (std.mem.eql(u8, &game.code, code)) return game;
-    }
-    return null;
-}
-
-pub fn gameByAdmin(store: *Store, token: []const u8) ?*Game {
-    if (token.len != @sizeOf(Token)) return null;
-    for (store.games.items) |game| {
-        if (std.crypto.timing_safe.eql(Token, game.admin, token[0..@sizeOf(Token)].*)) return game;
     }
     return null;
 }
@@ -228,6 +269,131 @@ pub fn hide(p: *Player) void {
     p.seen_at = 0;
 }
 
+/// Passwords are generated, so they are long enough for a plain hash.
+/// Dashes, spaces and case don't matter when logging in.
+fn hashPassword(password: []const u8) Hash {
+    var sha: std.crypto.hash.sha2.Sha256 = .init(.{});
+    for (password) |c| {
+        if (c == '-' or c == ' ') continue;
+        sha.update(&.{std.ascii.toLower(c)});
+    }
+    return sha.finalResult();
+}
+
+pub fn addAdmin(store: *Store, name: []const u8) Error!struct { admin: *Admin, password: Password } {
+    if (store.admins.items.len >= max_admins) return error.TooManyAdmins;
+    const clean = cleanText(name, max_name_len, false) orelse return error.NameInvalid;
+    for (store.admins.items) |a| {
+        if (std.ascii.eqlIgnoreCase(a.name, clean)) return error.NameTaken;
+    }
+
+    // No 0/o, 1/l/i: easy to read out and type.
+    const alphabet = "abcdefghjkmnpqrstuvwxyz23456789";
+    var password: Password = undefined;
+    for (&password, 0..) |*c, i| {
+        c.* = if (i % 5 == 4) '-' else alphabet[store.random.uintLessThan(usize, alphabet.len)];
+    }
+
+    const owned = try store.gpa.dupe(u8, clean);
+    errdefer store.gpa.free(owned);
+    try store.admins.append(store.gpa, .{
+        .id = store.next_admin_id,
+        .name = owned,
+        .hash = hashPassword(&password),
+    });
+    store.next_admin_id += 1;
+    return .{ .admin = &store.admins.items[store.admins.items.len - 1], .password = password };
+}
+
+/// Also ends the admin's sessions and takes away their access to games.
+pub fn removeAdmin(store: *Store, id: u32) Error!void {
+    for (store.admins.items, 0..) |a, i| {
+        if (a.id != id) continue;
+        store.gpa.free(a.name);
+        _ = store.admins.orderedRemove(i);
+        for (store.games.items) |game| {
+            if (std.mem.findScalar(u32, game.access.items, id)) |k| _ = game.access.swapRemove(k);
+        }
+        var k: usize = 0;
+        while (k < store.sessions.items.len) {
+            if (store.sessions.items[k].admin == id) {
+                _ = store.sessions.swapRemove(k);
+            } else {
+                k += 1;
+            }
+        }
+        return;
+    }
+    return error.NoSuchAdmin;
+}
+
+pub fn adminName(store: *const Store, id: u32) ?[]const u8 {
+    for (store.admins.items) |a| {
+        if (a.id == id) return a.name;
+    }
+    return null;
+}
+
+pub const LoginError = Allocator.Error || error{ WrongPassword, TooManyAttempts };
+
+pub fn login(store: *Store, super_password: []const u8, given: []const u8, now: i64) LoginError!Session {
+    // The oldest of the last few failures was less than a minute ago.
+    if (store.failed_logins[store.next_failed_login] > now - 60) return error.TooManyAttempts;
+
+    const admin = admin: {
+        if (passwordsMatch(super_password, given)) break :admin super_admin;
+        const hash = hashPassword(given);
+        for (store.admins.items) |a| {
+            if (std.crypto.timing_safe.eql(Hash, a.hash, hash)) break :admin a.id;
+        }
+        store.failed_logins[store.next_failed_login] = now;
+        store.next_failed_login = (store.next_failed_login + 1) % max_failed_logins;
+        return error.WrongPassword;
+    };
+
+    store.dropExpiredSessions(now);
+    const new: Session = .{ .token = store.newToken(), .admin = admin, .expires = now + session_seconds };
+    try store.sessions.append(store.gpa, new);
+    return new;
+}
+
+fn passwordsMatch(expected: []const u8, given: []const u8) bool {
+    const Sha256 = std.crypto.hash.sha2.Sha256;
+    var a: Hash = undefined;
+    var b: Hash = undefined;
+    Sha256.hash(expected, &a, .{});
+    Sha256.hash(given, &b, .{});
+    return std.crypto.timing_safe.eql(Hash, a, b);
+}
+
+pub fn sessionByToken(store: *Store, token: []const u8, now: i64) ?Session {
+    if (token.len != @sizeOf(Token)) return null;
+    for (store.sessions.items) |s| {
+        if (std.crypto.timing_safe.eql(Token, s.token, token[0..@sizeOf(Token)].*) and now < s.expires) return s;
+    }
+    return null;
+}
+
+pub fn logout(store: *Store, token: []const u8) void {
+    for (store.sessions.items, 0..) |s, i| {
+        if (std.mem.eql(u8, &s.token, token)) {
+            _ = store.sessions.swapRemove(i);
+            return;
+        }
+    }
+}
+
+fn dropExpiredSessions(store: *Store, now: i64) void {
+    var i: usize = 0;
+    while (i < store.sessions.items.len) {
+        if (now >= store.sessions.items[i].expires) {
+            _ = store.sessions.swapRemove(i);
+        } else {
+            i += 1;
+        }
+    }
+}
+
 fn newToken(store: *Store) Token {
     var bytes: [@sizeOf(Token) / 2]u8 = undefined;
     store.random.bytes(&bytes);
@@ -267,15 +433,24 @@ const SavedPlayer = struct {
 
 const SavedGame = struct {
     code: []const u8,
-    admin: []const u8,
     title: []const u8,
     drawn: bool,
     next_id: u32,
     players: []const SavedPlayer,
+    access: []const u32 = &.{},
+};
+
+const SavedAdmin = struct {
+    id: u32,
+    name: []const u8,
+    /// SHA-256 of the password, in hex.
+    hash: []const u8,
 };
 
 const Saved = struct {
     games: []const SavedGame,
+    admins: []const SavedAdmin = &.{},
+    next_admin_id: u32 = super_admin + 1,
 };
 
 pub fn toJson(store: *const Store, arena: Allocator) Allocator.Error![]u8 {
@@ -287,19 +462,27 @@ pub fn toJson(store: *const Store, arena: Allocator) Allocator.Error![]u8 {
         }
         s.* = .{
             .code = &game.code,
-            .admin = &game.admin,
             .title = game.title,
             .drawn = game.drawn,
             .next_id = game.next_id,
             .players = players,
+            .access = game.access.items,
         };
     }
-    return std.json.Stringify.valueAlloc(arena, Saved{ .games = games }, .{ .whitespace = .indent_1 });
+    const admins = try arena.alloc(SavedAdmin, store.admins.items.len);
+    for (admins, store.admins.items) |*s, a| {
+        s.* = .{ .id = a.id, .name = a.name, .hash = try arena.dupe(u8, &std.fmt.bytesToHex(a.hash, .lower)) };
+    }
+    return std.json.Stringify.valueAlloc(arena, Saved{
+        .games = games,
+        .admins = admins,
+        .next_admin_id = store.next_admin_id,
+    }, .{ .whitespace = .indent_1 });
 }
 
 pub const LoadError = Allocator.Error || error{InvalidSaveFile};
 
-/// Replaces the store's games with the ones in `json`.
+/// Replaces the store's games and admins with the ones in `json`.
 pub fn loadJson(store: *Store, json: []const u8) LoadError!void {
     var arena_state: std.heap.ArenaAllocator = .init(store.gpa);
     defer arena_state.deinit();
@@ -313,11 +496,10 @@ pub fn loadJson(store: *Store, json: []const u8) LoadError!void {
     var loaded: Store = .init(store.gpa, store.random);
     errdefer loaded.deinit();
     for (saved.games) |s| {
-        if (s.code.len != code_len or s.admin.len != @sizeOf(Token)) return error.InvalidSaveFile;
+        if (s.code.len != code_len) return error.InvalidSaveFile;
         const game = try store.gpa.create(Game);
         game.* = .{
             .code = s.code[0..code_len].*,
-            .admin = s.admin[0..@sizeOf(Token)].*,
             .title = store.gpa.dupe(u8, s.title) catch |e| {
                 store.gpa.destroy(game);
                 return e;
@@ -329,6 +511,7 @@ pub fn loadJson(store: *Store, json: []const u8) LoadError!void {
             loaded.freeGame(game);
             return e;
         };
+        try game.access.appendSlice(store.gpa, s.access);
         for (s.players) |sp| {
             if (sp.token.len != @sizeOf(Token) or sp.id >= s.next_id) return error.InvalidSaveFile;
             const name = try store.gpa.dupe(u8, sp.name);
@@ -346,9 +529,26 @@ pub fn loadJson(store: *Store, json: []const u8) LoadError!void {
         }
     }
 
+    for (saved.admins) |s| {
+        var hash: Hash = undefined;
+        const decoded = std.fmt.hexToBytes(&hash, s.hash) catch return error.InvalidSaveFile;
+        if (decoded.len != hash.len or s.id <= super_admin or s.id >= saved.next_admin_id) return error.InvalidSaveFile;
+        const name = try store.gpa.dupe(u8, s.name);
+        loaded.admins.append(store.gpa, .{ .id = s.id, .name = name, .hash = hash }) catch |e| {
+            store.gpa.free(name);
+            return e;
+        };
+    }
+    loaded.next_admin_id = saved.next_admin_id;
+
+    // Sessions and failed logins stay as they are.
     for (store.games.items) |game| store.freeGame(game);
     store.games.deinit(store.gpa);
+    for (store.admins.items) |a| store.gpa.free(a.name);
+    store.admins.deinit(store.gpa);
     store.games = loaded.games;
+    store.admins = loaded.admins;
+    store.next_admin_id = loaded.next_admin_id;
 }
 
 // Tests
@@ -368,7 +568,7 @@ test "join checks names" {
     var prng: std.Random.DefaultPrng = undefined;
     var store = testStore(&prng);
     defer store.deinit();
-    const game = try store.createGame("Sommerfreizeit");
+    const game = try store.createGame("Sommerfreizeit", super_admin);
 
     const anna = try store.join(game, "  Anna ");
     try testing.expectEqualStrings("Anna", anna.name);
@@ -384,25 +584,107 @@ test "codes and tokens find their game" {
     var prng: std.Random.DefaultPrng = undefined;
     var store = testStore(&prng);
     defer store.deinit();
-    const a = try store.createGame("");
-    const b = try store.createGame("B");
+    const a = try store.createGame("", super_admin);
+    const b = try store.createGame("B", super_admin);
     try testing.expect(!std.mem.eql(u8, &a.code, &b.code));
     try testing.expectEqual(b, store.gameByCode(&b.code).?);
-    try testing.expectEqual(a, store.gameByAdmin(&a.admin).?);
-    try testing.expectEqual(null, store.gameByAdmin("nope"));
+    try testing.expectEqual(null, store.gameByCode("nope"));
 
     const p = try store.join(b, "Ben");
     const seat = store.seatByToken(&p.token).?;
     try testing.expectEqual(b, seat.game);
-    try testing.expectEqual(null, store.gameByAdmin(&p.token));
-    try testing.expectEqual(null, store.seatByToken(&a.admin));
+    try testing.expectEqual(null, store.seatByToken("nope"));
+}
+
+const t0 = 1_800_000_000;
+
+test "logging in" {
+    var prng: std.Random.DefaultPrng = undefined;
+    var store = testStore(&prng);
+    defer store.deinit();
+
+    const s = try store.login("geheim", "geheim", t0);
+    try testing.expectEqual(super_admin, s.admin);
+    try testing.expectEqual(s, store.sessionByToken(&s.token, t0 + 1).?);
+    try testing.expectEqual(null, store.sessionByToken(&s.token, t0 + session_seconds));
+    try testing.expectError(error.WrongPassword, store.login("geheim", "Geheim", t0));
+    try testing.expectError(error.WrongPassword, store.login("geheim", "", t0));
+
+    store.logout(&s.token);
+    try testing.expectEqual(null, store.sessionByToken(&s.token, t0 + 1));
+}
+
+test "admins get generated passwords and can be removed" {
+    var prng: std.Random.DefaultPrng = undefined;
+    var store = testStore(&prng);
+    defer store.deinit();
+
+    const added = try store.addAdmin("Lena");
+    const password = added.password;
+    const id = added.admin.id;
+    try testing.expect(id != super_admin);
+    try testing.expectEqual('-', password[4]);
+    try testing.expectError(error.NameTaken, store.addAdmin("lena"));
+
+    // Typed without dashes or in capitals is fine.
+    var typed: [16]u8 = undefined;
+    var n: usize = 0;
+    for (password) |c| {
+        if (c == '-') continue;
+        typed[n] = std.ascii.toUpper(c);
+        n += 1;
+    }
+    const s = try store.login("geheim", &typed, t0);
+    try testing.expectEqual(id, s.admin);
+    try testing.expectEqualStrings("Lena", store.adminName(id).?);
+
+    // Removing an admin also ends their sessions.
+    try store.removeAdmin(id);
+    try testing.expectEqual(null, store.sessionByToken(&s.token, t0 + 1));
+    try testing.expectError(error.WrongPassword, store.login("geheim", &password, t0));
+    try testing.expectError(error.NoSuchAdmin, store.removeAdmin(id));
+}
+
+test "access to games" {
+    var prng: std.Random.DefaultPrng = undefined;
+    var store = testStore(&prng);
+    defer store.deinit();
+
+    const lena = (try store.addAdmin("Lena")).admin.id;
+    const max = (try store.addAdmin("Max")).admin.id;
+    const y = try store.createGame("Y", super_admin);
+    const z = try store.createGame("Z", lena);
+
+    try testing.expect(y.allows(super_admin) and z.allows(super_admin));
+    try testing.expect(z.allows(lena) and !y.allows(lena));
+
+    try store.setAccess(y, max, true);
+    try store.setAccess(y, max, true);
+    try testing.expectEqual(1, y.access.items.len);
+    try testing.expect(y.allows(max) and !z.allows(max));
+    try store.setAccess(y, max, false);
+    try testing.expect(!y.allows(max));
+    try testing.expectError(error.NoSuchAdmin, store.setAccess(y, 99, true));
+
+    try store.removeAdmin(lena);
+    try testing.expectEqual(0, z.access.items.len);
+}
+
+test "too many failed logins block logging in for a minute" {
+    var prng: std.Random.DefaultPrng = undefined;
+    var store = testStore(&prng);
+    defer store.deinit();
+
+    for (0..max_failed_logins) |_| try testing.expectError(error.WrongPassword, store.login("geheim", "rate", t0));
+    try testing.expectError(error.TooManyAttempts, store.login("geheim", "geheim", t0 + 59));
+    _ = try store.login("geheim", "geheim", t0 + 60);
 }
 
 test "draw picks exactly count murderers" {
     var prng: std.Random.DefaultPrng = undefined;
     var store = testStore(&prng);
     defer store.deinit();
-    const game = try store.createGame("");
+    const game = try store.createGame("", super_admin);
     try addPlayers(&store, game, &.{ "A", "B", "C", "D", "E", "F" });
 
     try testing.expectError(error.BadCount, store.draw(game, 0));
@@ -425,7 +707,7 @@ test "draw gives everyone a fair chance" {
     var hits: [5]u32 = @splat(0);
     const rounds = 5000;
     for (0..rounds) |_| {
-        const game = try store.createGame("");
+        const game = try store.createGame("", super_admin);
         try addPlayers(&store, game, &.{ "A", "B", "C", "D", "E" });
         try store.draw(game, 1);
         for (game.players.items, 0..) |p, i| hits[i] += @intFromBool(p.murderer);
@@ -438,7 +720,7 @@ test "pick sets the chosen players" {
     var prng: std.Random.DefaultPrng = undefined;
     var store = testStore(&prng);
     defer store.deinit();
-    const game = try store.createGame("");
+    const game = try store.createGame("", super_admin);
     try addPlayers(&store, game, &.{ "A", "B", "C" });
 
     try testing.expectError(error.NoSuchPlayer, store.pick(game, &.{9}));
@@ -454,11 +736,10 @@ test "a role is shown only once" {
     var prng: std.Random.DefaultPrng = undefined;
     var store = testStore(&prng);
     defer store.deinit();
-    const game = try store.createGame("");
+    const game = try store.createGame("", super_admin);
     try addPlayers(&store, game, &.{ "A", "B" });
     const a = game.player(1).?;
 
-    const t0 = 1_800_000_000;
     try testing.expectError(error.NotDrawn, reveal(game, a, t0));
     try store.pick(game, &.{1});
     try testing.expect(try reveal(game, a, t0));
@@ -472,12 +753,11 @@ test "hiding a role ends the window" {
     var prng: std.Random.DefaultPrng = undefined;
     var store = testStore(&prng);
     defer store.deinit();
-    const game = try store.createGame("");
+    const game = try store.createGame("", super_admin);
     try addPlayers(&store, game, &.{ "A", "B" });
     try store.draw(game, 1);
     const a = game.player(1).?;
 
-    const t0 = 1_800_000_000;
     _ = try reveal(game, a, t0);
     hide(a);
     try testing.expect(a.seen);
@@ -488,7 +768,7 @@ test "removing a player keeps the other ids" {
     var prng: std.Random.DefaultPrng = undefined;
     var store = testStore(&prng);
     defer store.deinit();
-    const game = try store.createGame("");
+    const game = try store.createGame("", super_admin);
     try addPlayers(&store, game, &.{ "A", "B", "C" });
     try store.removePlayer(game, 2);
     try testing.expectError(error.NoSuchPlayer, store.removePlayer(game, 2));
@@ -501,12 +781,16 @@ test "save and load" {
     var prng: std.Random.DefaultPrng = undefined;
     var store = testStore(&prng);
     defer store.deinit();
-    const game = try store.createGame("Camp \"2026\"");
+    const game = try store.createGame("Camp \"2026\"", super_admin);
     try addPlayers(&store, game, &.{ "Anna", "Ben", "Clara" });
     try store.removePlayer(game, 1);
     try store.draw(game, 1);
-    _ = try reveal(game, game.player(2).?, 1_800_000_000);
-    _ = try store.createGame("");
+    _ = try reveal(game, game.player(2).?, t0);
+    _ = try store.createGame("", super_admin);
+    const kept = try store.addAdmin("Kept");
+    const kept_password = kept.password;
+    try store.setAccess(game, kept.admin.id, true);
+    try store.removeAdmin((try store.addAdmin("Removed")).admin.id);
 
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
@@ -514,18 +798,27 @@ test "save and load" {
 
     var loaded = testStore(&prng);
     defer loaded.deinit();
-    _ = try loaded.createGame("replaced");
+    _ = try loaded.createGame("replaced", super_admin);
     try loaded.loadJson(json);
     try testing.expectEqualStrings(json, try loaded.toJson(arena.allocator()));
     try testing.expectEqual(2, loaded.games.items.len);
     const g = loaded.gameByCode(&game.code).?;
     try testing.expectEqual(4, g.next_id);
     try testing.expect(g.player(2).?.seen);
-    try testing.expectEqual(1_800_000_000, g.player(2).?.seen_at);
+    try testing.expectEqual(t0, g.player(2).?.seen_at);
+    try testing.expect(g.allows(1));
+
+    // The password still works, and ids of removed admins aren't reused.
+    try testing.expectEqual(1, loaded.admins.items.len);
+    _ = try loaded.login("geheim", &kept_password, t0);
+    try testing.expectEqual(3, (try loaded.addAdmin("New")).admin.id);
 
     try testing.expectError(error.InvalidSaveFile, loaded.loadJson("{"));
     try testing.expectError(error.InvalidSaveFile, loaded.loadJson(
-        \\{"games":[{"code":"1","admin":"x","title":"","drawn":false,"next_id":1,"players":[]}]}
+        \\{"games":[{"code":"1","title":"","drawn":false,"next_id":1,"players":[]}]}
+    ));
+    try testing.expectError(error.InvalidSaveFile, loaded.loadJson(
+        \\{"games":[],"admins":[{"id":1,"name":"A","hash":"00"}],"next_admin_id":2}
     ));
     try testing.expectEqual(2, loaded.games.items.len);
 }

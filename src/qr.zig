@@ -1,5 +1,5 @@
-//! QR codes in byte mode with error correction level M, versions 1 to 6.
-//! That is enough for a link of up to 106 bytes.
+//! QR codes in byte mode, versions 1 to 6, drawn as SVG with the Zig logo
+//! in the middle when the error correction allows it.
 
 const std = @import("std");
 
@@ -7,19 +7,52 @@ pub const max_len = 106;
 const max_version = 6;
 const max_size = 17 + 4 * max_version;
 
-/// Error correction level M, all blocks of a version have the same size.
-const Version = struct { blocks: u8, data: u8, ec: u8 };
-const versions = [max_version]Version{
-    .{ .blocks = 1, .data = 16, .ec = 10 },
-    .{ .blocks = 1, .data = 28, .ec = 16 },
-    .{ .blocks = 1, .data = 44, .ec = 26 },
-    .{ .blocks = 2, .data = 32, .ec = 18 },
-    .{ .blocks = 2, .data = 43, .ec = 24 },
-    .{ .blocks = 4, .data = 27, .ec = 16 },
+pub const Level = enum(u2) {
+    // The values are the format bits.
+    medium = 0b00,
+    quartile = 0b11,
+    high = 0b10,
 };
+
+/// `count` blocks of `data` codewords; the last `long` of them have one more.
+const Blocks = struct { count: u8, data: u8, long: u8 = 0, ec: u8 };
+
+fn blocksFor(level: Level) [max_version]Blocks {
+    return switch (level) {
+        .medium => .{
+            .{ .count = 1, .data = 16, .ec = 10 },
+            .{ .count = 1, .data = 28, .ec = 16 },
+            .{ .count = 1, .data = 44, .ec = 26 },
+            .{ .count = 2, .data = 32, .ec = 18 },
+            .{ .count = 2, .data = 43, .ec = 24 },
+            .{ .count = 4, .data = 27, .ec = 16 },
+        },
+        .quartile => .{
+            .{ .count = 1, .data = 13, .ec = 13 },
+            .{ .count = 1, .data = 22, .ec = 22 },
+            .{ .count = 2, .data = 17, .ec = 18 },
+            .{ .count = 2, .data = 24, .ec = 26 },
+            .{ .count = 4, .data = 15, .long = 2, .ec = 18 },
+            .{ .count = 4, .data = 19, .ec = 24 },
+        },
+        .high => .{
+            .{ .count = 1, .data = 9, .ec = 17 },
+            .{ .count = 1, .data = 16, .ec = 28 },
+            .{ .count = 2, .data = 13, .ec = 22 },
+            .{ .count = 4, .data = 9, .ec = 16 },
+            .{ .count = 4, .data = 11, .long = 2, .ec = 22 },
+            .{ .count = 4, .data = 15, .ec = 28 },
+        },
+    };
+}
+
+fn dataCodewords(b: Blocks) usize {
+    return @as(usize, b.count) * b.data + b.long;
+}
 
 pub const Code = struct {
     size: u8,
+    level: Level,
     dark: [max_size][max_size]bool = @splat(@splat(false)),
     function: [max_size][max_size]bool = @splat(@splat(false)),
 
@@ -28,37 +61,96 @@ pub const Code = struct {
         c.function[y][x] = true;
     }
 
+    /// Covering the middle is only safe with enough error correction.
+    pub fn hasLogo(c: *const Code) bool {
+        return c.level != .medium;
+    }
+
+    /// The modules hidden behind the logo: an odd-sized square in the middle.
+    fn logoBox(c: *const Code) struct { start: usize, len: usize } {
+        if (!c.hasLogo()) return .{ .start = 0, .len = 0 };
+        var len: usize = (@as(usize, c.size) * 6 + 12) / 25;
+        if (len % 2 == 0) len += 1;
+        return .{ .start = (c.size - len) / 2, .len = len };
+    }
+
+    fn inFinder(c: *const Code, x: usize, y: usize) bool {
+        const far = c.size - 7;
+        return (x < 7 and y < 7) or (x >= far and y < 7) or (x < 7 and y >= far);
+    }
+
     pub fn writeSvg(c: *const Code, w: *std.Io.Writer) std.Io.Writer.Error!void {
         const quiet = 4;
+        const ink = "#1d2330";
         const n = @as(usize, c.size) + 2 * quiet;
+        const box = c.logoBox();
+
         try w.print(
-            \\<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {d} {d}" shape-rendering="crispEdges">
-        ++ "<path fill=\"#fff\" d=\"M0 0h{d}v{d}H0z\"/><path fill=\"#000\" d=\"", .{ n, n, n, n });
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {d} {d}\">" ++
+                "<rect width=\"{d}\" height=\"{d}\" fill=\"#fff\"/>" ++
+                "<path fill=\"" ++ ink ++ "\" shape-rendering=\"crispEdges\" d=\"",
+            .{ n, n, n, n },
+        );
         for (0..c.size) |y| {
             for (0..c.size) |x| {
-                if (c.dark[y][x]) try w.print("M{d} {d}h1v1h-1z", .{ x + quiet, y + quiet });
+                if (!c.dark[y][x] or c.inFinder(x, y)) continue;
+                if (x -% box.start < box.len and y -% box.start < box.len) continue;
+                try w.print("M{d} {d}h1v1h-1z", .{ x + quiet, y + quiet });
             }
         }
-        try w.writeAll("\"/></svg>\n");
+        try w.writeAll("\"/>");
+
+        for ([_][2]usize{ .{ 0, 0 }, .{ c.size - 7, 0 }, .{ 0, c.size - 7 } }) |corner| {
+            const x = corner[0] + quiet;
+            const y = corner[1] + quiet;
+            try w.print(
+                "<rect x=\"{d}.5\" y=\"{d}.5\" width=\"6\" height=\"6\" rx=\"1.6\" fill=\"none\" stroke=\"" ++ ink ++ "\"/>" ++
+                    "<rect x=\"{d}\" y=\"{d}\" width=\"3\" height=\"3\" rx=\"0.8\" fill=\"" ++ ink ++ "\"/>",
+                .{ x, y, x + 2, y + 2 },
+            );
+        }
+
+        if (box.len > 0) {
+            // The Z mark is 153 x 140; it gets a margin of 0.6 modules.
+            const width = @as(f64, @floatFromInt(box.len)) - 1.2;
+            const scale = width / 153.0;
+            const left = @as(f64, @floatFromInt(box.start + quiet)) + 0.6;
+            const top = @as(f64, @floatFromInt(box.start + quiet)) + (@as(f64, @floatFromInt(box.len)) - 140.0 * scale) / 2.0;
+            try w.print("<g transform=\"translate({d:.3} {d:.3}) scale({d:.5})\">{s}</g>", .{ left, top, scale, z_mark });
+        }
+        try w.writeAll("</svg>\n");
     }
 };
 
-pub fn encode(text: []const u8) error{TooLong}!Code {
+const z_mark = blk: {
+    const icon = @embedFile("icon.svg");
+    const start = std.mem.find(u8, icon, "<g").?;
+    const end = std.mem.findLast(u8, icon, "</g>").? + "</g>".len;
+    break :blk icon[start..end];
+};
+
+/// Uses the strongest error correction that fits, so the logo can be shown.
+pub fn encodeBest(text: []const u8) error{TooLong}!Code {
+    return encode(text, .high) catch encode(text, .quartile) catch encode(text, .medium);
+}
+
+pub fn encode(text: []const u8, level: Level) error{TooLong}!Code {
+    const table = blocksFor(level);
     const bits = headerBits(text) + 8 * text.len;
-    const index = for (versions, 0..) |v, i| {
-        if (bits <= 8 * @as(usize, v.blocks) * v.data) break i;
+    const index = for (table, 0..) |b, i| {
+        if (bits <= 8 * dataCodewords(b)) break i;
     } else return error.TooLong;
     const version: u8 = @intCast(index + 1);
-    const v = versions[index];
+    const blocks = table[index];
 
-    var data_buf: [max_version * 32]u8 = undefined;
-    const data = data_buf[0 .. @as(usize, v.blocks) * v.data];
+    var data_buf: [128]u8 = undefined;
+    const data = data_buf[0..dataCodewords(blocks)];
     fillData(data, text);
 
     var all_buf: [256]u8 = undefined;
-    const all = interleave(&all_buf, data, v);
+    const all = interleave(&all_buf, data, blocks);
 
-    var code: Code = .{ .size = 17 + 4 * version };
+    var code: Code = .{ .size = 17 + 4 * version, .level = level };
     drawFunctionPatterns(&code, version);
     drawCodewords(&code, all);
 
@@ -125,22 +217,31 @@ const BitWriter = struct {
 };
 
 /// Splits the data into blocks, adds error correction and interleaves them.
-fn interleave(out: []u8, data: []const u8, v: Version) []u8 {
+fn interleave(out: []u8, data: []const u8, b: Blocks) []u8 {
     var ec_buf: [4][32]u8 = undefined;
-    const divisor = rsDivisor(v.ec);
-    for (0..v.blocks) |b| {
-        rsRemainder(data[b * v.data ..][0..v.data], divisor.slice(), ec_buf[b][0..v.ec]);
+    var starts: [4]usize = undefined;
+    var lens: [4]usize = undefined;
+    const divisor = rsDivisor(b.ec);
+    var pos: usize = 0;
+    for (0..b.count) |k| {
+        const len = @as(usize, b.data) + @intFromBool(k >= b.count - b.long);
+        starts[k] = pos;
+        lens[k] = len;
+        rsRemainder(data[pos..][0..len], divisor.slice(), ec_buf[k][0..b.ec]);
+        pos += len;
     }
+
     var n: usize = 0;
-    for (0..v.data) |i| {
-        for (0..v.blocks) |b| {
-            out[n] = data[b * v.data + i];
+    for (0..@as(usize, b.data) + 1) |i| {
+        for (0..b.count) |k| {
+            if (i >= lens[k]) continue;
+            out[n] = data[starts[k] + i];
             n += 1;
         }
     }
-    for (0..v.ec) |i| {
-        for (0..v.blocks) |b| {
-            out[n] = ec_buf[b][i];
+    for (0..b.ec) |i| {
+        for (0..b.count) |k| {
+            out[n] = ec_buf[k][i];
             n += 1;
         }
     }
@@ -235,8 +336,7 @@ fn drawAlignment(c: *Code, cx: usize, cy: usize) void {
 }
 
 fn drawFormatBits(c: *Code, mask: u3) void {
-    // Level M is 0b00.
-    const data: u32 = mask;
+    const data: u32 = @as(u32, @backingInt(c.level)) << 3 | mask;
     var rem = data;
     for (0..10) |_| rem = (rem << 1) ^ ((rem >> 9) * 0x537);
     const bits = (data << 10 | rem) ^ 0x5412;
@@ -375,24 +475,56 @@ test "Reed-Solomon matches the 1-M example of the standard" {
     try testing.expectEqualSlices(u8, &.{ 196, 35, 39, 119, 235, 215, 231, 226, 93, 23 }, &ec);
 }
 
+test "codewords per version" {
+    const totals = [_]usize{ 26, 44, 70, 100, 134, 172 };
+    for ([_]Level{ .medium, .quartile, .high }) |level| {
+        for (blocksFor(level), totals) |b, total| {
+            try testing.expectEqual(total, dataCodewords(b) + @as(usize, b.count) * b.ec);
+        }
+    }
+}
+
 test "data padding" {
     var data: [16]u8 = undefined;
     fillData(&data, "ab");
     try testing.expectEqualSlices(u8, &.{ 0x40, 0x26, 0x16, 0x20, 0xEC, 0x11, 0xEC }, data[0..7]);
 }
 
+test "uneven blocks are interleaved" {
+    // Version 5-Q: two blocks of 15 and two of 16 codewords.
+    const b = blocksFor(.quartile)[4];
+    var data: [62]u8 = undefined;
+    for (&data, 0..) |*d, i| d.* = @intCast(i);
+    var out: [256]u8 = undefined;
+    const all = interleave(&out, &data, b);
+    try testing.expectEqual(134, all.len);
+    try testing.expectEqualSlices(u8, &.{ 0, 15, 30, 46, 1, 16, 31, 47 }, all[0..8]);
+    // Only the long blocks have a 16th codeword.
+    try testing.expectEqualSlices(u8, &.{ 45, 61 }, all[60..62]);
+}
+
 test "the smallest version that fits is used" {
-    try testing.expectEqual(21, (try encode(&@as([14]u8, @splat('a')))).size);
-    try testing.expectEqual(25, (try encode(&@as([15]u8, @splat('a')))).size);
-    try testing.expectEqual(41, (try encode(&@as([max_len]u8, @splat('a')))).size);
-    try testing.expectError(error.TooLong, encode(&@as([max_len + 1]u8, @splat('a'))));
+    try testing.expectEqual(21, (try encode(&@as([14]u8, @splat('a')), .medium)).size);
+    try testing.expectEqual(25, (try encode(&@as([15]u8, @splat('a')), .medium)).size);
+    try testing.expectEqual(41, (try encode(&@as([max_len]u8, @splat('a')), .medium)).size);
+    try testing.expectError(error.TooLong, encode(&@as([max_len + 1]u8, @splat('a')), .medium));
+    try testing.expectError(error.TooLong, encode(&@as([59]u8, @splat('a')), .high));
     // The UTF-8 marker takes 12 more bits: 13 bytes instead of 14 fit in version 1.
-    try testing.expectEqual(21, (try encode("ö" ++ @as([11]u8, @splat('a')))).size);
-    try testing.expectEqual(25, (try encode("ö" ++ @as([12]u8, @splat('a')))).size);
+    try testing.expectEqual(21, (try encode("ö" ++ @as([11]u8, @splat('a')), .medium)).size);
+    try testing.expectEqual(25, (try encode("ö" ++ @as([12]u8, @splat('a')), .medium)).size);
+}
+
+test "the logo needs enough error correction" {
+    const short = try encodeBest("https://example.org/?code=123456");
+    try testing.expectEqual(Level.high, short.level);
+    try testing.expect(short.hasLogo());
+    const long = try encodeBest(&@as([max_len]u8, @splat('a')));
+    try testing.expectEqual(Level.medium, long.level);
+    try testing.expect(!long.hasLogo());
 }
 
 test "finder patterns and timing" {
-    const c = try encode("https://example.org/?code=123456");
+    const c = try encodeBest("https://example.org/?code=123456");
     for ([_][2]usize{ .{ 0, 0 }, .{ c.size - 7, 0 }, .{ 0, c.size - 7 } }) |corner| {
         const x, const y = corner;
         try testing.expect(c.dark[y][x] and c.dark[y + 6][x + 6] and c.dark[y + 3][x + 3]);

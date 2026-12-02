@@ -1,6 +1,7 @@
 services:
   zigilant:
     image: ghcr.io/solusbellator/zigilant:latest
+    build: .
     restart: unless-stopped
     ports:
       - "8080:8080"

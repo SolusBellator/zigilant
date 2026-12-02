@@ -32,10 +32,25 @@
   <main>
     <div class="message" id="error" hidden></div>
 
-    <div id="start-view" hidden>
+    <section class="panel narrow" id="login-view" hidden>
+      <h2 data-i18n="login_title"></h2>
+      <form id="login-form">
+        <label><span data-i18n="password"></span>
+          <input type="password" id="password" autocomplete="current-password" required>
+        </label>
+        <button class="primary" type="submit" data-i18n="login"></button>
+      </form>
+    </section>
+
+    <div class="row account" id="account" hidden>
+      <span class="muted" id="logged-in-as"></span>
+      <button class="secondary" id="logout" type="button" data-i18n="logout"></button>
+    </div>
+
+    <div id="games-view" hidden>
       <section class="panel">
-        <h2 data-i18n="admin_games"></h2>
-        <p class="empty" id="no-games" data-i18n="admin_none"></p>
+        <h2 data-i18n="games"></h2>
+        <p class="empty" id="no-games" data-i18n="no_games"></p>
         <ul class="list" id="games"></ul>
       </section>
 
@@ -45,10 +60,25 @@
           <label><span><span data-i18n="game_title"></span> <small data-i18n="optional"></small></span>
             <input type="text" id="title" maxlength="60" autocomplete="off">
           </label>
-          <label id="password-label" hidden><span data-i18n="password"></span>
-            <input type="password" id="password" autocomplete="current-password">
-          </label>
           <button class="primary" type="submit" data-i18n="create"></button>
+        </form>
+      </section>
+
+      <section class="panel" id="admins-panel" hidden>
+        <h2 data-i18n="admins_title"></h2>
+        <p class="muted" data-i18n="admins_hint"></p>
+        <p class="empty" id="no-admins" data-i18n="no_admins"></p>
+        <ul class="list" id="admins"></ul>
+        <div class="note new-password" id="new-password" hidden>
+          <p id="new-password-for"></p>
+          <p><code id="new-password-value"></code></p>
+          <p data-i18n="password_once"></p>
+        </div>
+        <form class="draw actions" id="add-admin-form">
+          <label><span data-i18n="admin_name"></span>
+            <input type="text" id="admin-name" maxlength="40" autocomplete="off" required>
+          </label>
+          <button class="primary" type="submit" data-i18n="add_admin"></button>
         </form>
       </section>
     </div>
@@ -92,11 +122,12 @@
         </div>
       </section>
 
-      <details class="panel">
-        <summary data-i18n="admin_link_title"></summary>
-        <p class="muted" data-i18n="admin_link"></p>
-        <p><a id="admin-link"></a></p>
-      </details>
+      <section class="panel" id="access-panel" hidden>
+        <h2 data-i18n="access_title"></h2>
+        <p class="muted" data-i18n="access_hint"></p>
+        <p class="empty" id="no-access" data-i18n="no_admins"></p>
+        <ul class="list" id="access"></ul>
+      </section>
 
       <p><button class="secondary danger" id="delete" type="button" data-i18n="delete"></button></p>
     </div>

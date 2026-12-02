@@ -16,7 +16,7 @@ const usage =
     \\  ZIGILANT_PORT      port to listen on (default 8080)
     \\  ZIGILANT_DATA      where games are saved (default data/games.json)
     \\  ZIGILANT_WEB       folder with the web pages (default web)
-    \\  ZIGILANT_PASSWORD  if set, needed to create a game
+    \\  ZIGILANT_PASSWORD  the admin password (required)
     \\
 ;
 
@@ -206,6 +206,10 @@ pub fn main(init: std.process.Init) !void {
         log.err("ZIGILANT_PORT is not a port number: {s}", .{port_text});
         std.process.exit(1);
     };
+    const password = env(init, "ZIGILANT_PASSWORD") orelse {
+        log.err("ZIGILANT_PASSWORD is not set; without it nobody could run a game", .{});
+        std.process.exit(1);
+    };
     const data_path = env(init, "ZIGILANT_DATA") orelse "data/games.json";
     const web_path = env(init, "ZIGILANT_WEB") orelse "web";
 
@@ -217,7 +221,7 @@ pub fn main(init: std.process.Init) !void {
         .gpa = gpa,
         .io = io,
         .store = .init(gpa, csprng.random()),
-        .config = .{ .password = env(init, "ZIGILANT_PASSWORD"), .version = zigilant.version },
+        .config = .{ .password = password, .version = zigilant.version },
         .data_path = data_path,
         .web = Io.Dir.cwd().openDir(io, web_path, .{}) catch |e| {
             log.err("cannot open web folder {s}: {t}", .{ web_path, e });
