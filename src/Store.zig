@@ -633,16 +633,28 @@ fn newCode(store: *Store) Code {
     }
 }
 
-/// Trims spaces and rejects control characters and invalid UTF-8.
+/// Trims spaces and rejects control and invisible characters and invalid UTF-8.
 fn cleanText(text: []const u8, max_len: usize, allow_empty: bool) ?[]const u8 {
     const trimmed = std.mem.trim(u8, text, " \t");
     if (trimmed.len == 0 and !allow_empty) return null;
     if (trimmed.len > max_len) return null;
     if (!std.unicode.utf8ValidateSlice(trimmed)) return null;
-    for (trimmed) |c| {
-        if (c < 0x20 or c == 0x7f) return null;
+    var it: std.unicode.Utf8Iterator = .{ .bytes = trimmed, .i = 0 };
+    while (it.nextCodepoint()) |c| {
+        if (c < 0x20 or c == 0x7f or invisible(c)) return null;
     }
     return trimmed;
+}
+
+/// Characters that show nothing, so "Anna" and "Anna" with one of them
+/// would look like the same person.
+fn invisible(c: u21) bool {
+    return switch (c) {
+        0x80...0x9f, 0xad, 0x34f, 0x61c, 0x115f, 0x1160, 0x17b4, 0x17b5, 0x180b...0x180f => true,
+        0x200b...0x200f, 0x202a...0x202e, 0x2060...0x206f, 0x3164, 0xfe00...0xfe0f, 0xfeff, 0xffa0 => true,
+        0xfff0...0xfff8, 0xe0000...0xe0fff => true,
+        else => false,
+    };
 }
 
 // Saved form
@@ -840,6 +852,8 @@ test "join checks names" {
     try testing.expectError(error.NameTaken, store.join(game, "anna"));
     try testing.expectError(error.NameInvalid, store.join(game, "   "));
     try testing.expectError(error.NameInvalid, store.join(game, "a\nb"));
+    try testing.expectError(error.NameInvalid, store.join(game, "Anna\u{200b}"));
+    try testing.expectError(error.NameInvalid, store.join(game, "\u{202e}annA"));
     try testing.expectError(error.NameInvalid, store.join(game, &@as([max_name_len + 1]u8, @splat('x'))));
     _ = try store.join(game, "Jörg");
     try testing.expectEqual(2, game.players.items.len);

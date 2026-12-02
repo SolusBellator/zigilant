@@ -31,6 +31,7 @@ let role = null; // only set while the role is on screen
 let others = null; // what "show other murderers" found, while the role is shown
 let hideAt = 0;
 let countdown = null;
+let away = false; // the page is off screen, so the role is covered
 let poller = null;
 let etag = null; // of the last answer, to wait for the next change
 
@@ -107,6 +108,7 @@ function render() {
   $("faq").hidden = role !== null;
 
   if (role !== null) {
+    if (away) return show(null);
     $("role").textContent = role ? t().murderer : t().not_murderer;
     $("show-others").hidden = !role || !me.share_murderers || others !== null;
     $("other-murderers").hidden = others === null;
@@ -210,7 +212,7 @@ async function reveal() {
     return render();
   }
   me.state = "seen";
-  role = res.data.murderer;
+  role = res.data.role === "murderer";
   // Counted on this device's clock, so a wrong clock doesn't matter.
   hideAt = Date.now() + res.data.seconds * 1000;
   clearInterval(countdown);
@@ -306,6 +308,22 @@ $("hide-role").onclick = () => {
 };
 
 $("new-game").onclick = close;
+
+// The app switcher keeps a picture of the page, and the back button can bring
+// an old one back. So the role is covered whenever the page is off screen;
+// back within the 30 seconds, it shows again.
+function cover() {
+  away = true;
+  render();
+}
+function uncover() {
+  away = false;
+  if (role !== null && Date.now() >= hideAt) stopRole();
+  render();
+}
+document.addEventListener("visibilitychange", () => (document.hidden ? cover() : uncover()));
+window.addEventListener("pagehide", cover);
+window.addEventListener("pageshow", uncover);
 
 // A QR code (or link) for a game this device is already in leads straight back.
 const params = new URLSearchParams(location.search);

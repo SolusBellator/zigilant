@@ -32,6 +32,9 @@ async function refresh() {
     etag = null;
     showError(res.data.error);
     render();
+    // Each try counts as a wrong room code; asking on and on about a
+    // deleted game would soon block joining for everyone on this Wi-Fi.
+    if (res.data.error === "no_such_game") poller.stop();
     return false;
   }
   etag = res.etag;
@@ -51,4 +54,4 @@ function showError(code) {
 }
 
 onLanguage = render;
-poll(refresh);
+const poller = poll(refresh);

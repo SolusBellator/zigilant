@@ -79,7 +79,7 @@ const App = struct {
         defer app.connections_mutex.unlock(app.io);
         for (&app.connections) |*c| {
             if (c.stream != null) continue;
-            c.* = .{ .stream = stream, .since = Io.Clock.real.now(app.io).toSeconds() };
+            c.* = .{ .stream = stream, .since = Io.Clock.awake.now(app.io).toSeconds() };
             return c;
         }
         log.warn("too many connections; closing a new one", .{});
@@ -103,7 +103,7 @@ const App = struct {
         const io = app.io;
         while (true) {
             try io.sleep(.fromSeconds(1), .awake);
-            const now = Io.Clock.real.now(io).toSeconds();
+            const now = Io.Clock.awake.now(io).toSeconds();
             app.connections_mutex.lockUncancelable(io);
             defer app.connections_mutex.unlock(io);
             for (&app.connections) |*c| {
@@ -141,6 +141,7 @@ const App = struct {
         var token: ?[]const u8 = null;
         // Caddy replaces whatever the client sent here with its address.
         var device: []const u8 = "direct";
+        var host: []const u8 = "";
         var headers = request.iterateHeaders();
         while (headers.next()) |header| {
             if (std.ascii.eqlIgnoreCase(header.name, "authorization")) {
@@ -149,7 +150,10 @@ const App = struct {
                 }
             } else if (std.ascii.eqlIgnoreCase(header.name, "x-forwarded-for")) {
                 var addresses = std.mem.splitScalar(u8, header.value, ',');
-                device = try arena.dupe(u8, std.mem.trim(u8, addresses.first(), " "));
+                var buffer: [Store.Attempts.max_device_len]u8 = undefined;
+                device = try arena.dupe(u8, Store.Attempts.deviceOf(&buffer, std.mem.trim(u8, addresses.first(), " ")));
+            } else if (std.ascii.eqlIgnoreCase(header.name, "host")) {
+                host = try arena.dupe(u8, header.value);
             }
         }
         const method = request.head.method;
@@ -195,6 +199,7 @@ const App = struct {
                     .body = body,
                     .now = Io.Clock.real.now(app.io).toSeconds(),
                     .device = device,
+                    .host = host,
                 });
                 if (response.changed) {
                     app.save(arena);
@@ -284,7 +289,7 @@ fn headersFor(content_type: []const u8) [5]std.http.Header {
         .{ .name = "cache-control", .value = "no-store" },
         .{ .name = "x-content-type-options", .value = "nosniff" },
         .{ .name = "referrer-policy", .value = "no-referrer" },
-        .{ .name = "content-security-policy", .value = "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'" },
+        .{ .name = "content-security-policy", .value = "default-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" },
     };
 }
 

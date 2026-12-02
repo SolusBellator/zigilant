@@ -358,7 +358,13 @@ function poll(fn) {
     if (running) return;
     running = true;
     while (!stopped && !document.hidden) {
-      if ((await fn()) === false && !stopped) await new Promise((done) => setTimeout(done, 3000));
+      const started = Date.now();
+      const ok = (await fn()) !== false;
+      if (stopped) break;
+      // A busy server answers at once instead of holding the request; at
+      // most one request a second keeps all pages from hammering it then.
+      const pause = ok ? 1000 - (Date.now() - started) : 3000;
+      if (pause > 0) await new Promise((done) => setTimeout(done, pause));
     }
     running = false;
   };

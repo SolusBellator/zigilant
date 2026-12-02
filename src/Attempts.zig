@@ -23,6 +23,29 @@ pub fn deinit(a: *Attempts, gpa: Allocator) void {
     a.* = undefined;
 }
 
+/// Longest result of `deviceOf`.
+pub const max_device_len = 64;
+
+/// The device to count an address's guesses for. An IPv6 address stands for
+/// its /64 network: whoever has one can pick any of its 2^64 addresses.
+pub fn deviceOf(buffer: *[max_device_len]u8, address: []const u8) []const u8 {
+    const ip6 = std.Io.net.Ip6Address.parse(address, 0) catch {
+        return address[0..@min(address.len, max_device_len)];
+    };
+    const b = ip6.bytes;
+    // IPv4 in IPv6 form is still one IPv4 address.
+    const v4_prefix = [_]u8{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff };
+    if (std.mem.eql(u8, b[0..12], &v4_prefix)) {
+        return std.fmt.bufPrint(buffer, "{d}.{d}.{d}.{d}", .{ b[12], b[13], b[14], b[15] }) catch unreachable;
+    }
+    return std.fmt.bufPrint(buffer, "{x}:{x}:{x}:{x}::/64", .{
+        std.mem.readInt(u16, b[0..2], .big),
+        std.mem.readInt(u16, b[2..4], .big),
+        std.mem.readInt(u16, b[4..6], .big),
+        std.mem.readInt(u16, b[6..8], .big),
+    }) catch unreachable;
+}
+
 pub fn blocked(a: *const Attempts, device: []const u8, now: i64) bool {
     const times = a.devices.get(device) orelse return false;
     return times[0] > now - 60;
@@ -83,6 +106,15 @@ test "slow guessing is never blocked" {
         try testing.expect(!a.blocked("10.0.0.1", now));
         try a.fail(testing.allocator, "10.0.0.1", now);
     }
+}
+
+test "an IPv6 network counts as one device" {
+    var buffer: [max_device_len]u8 = undefined;
+    try testing.expectEqualStrings("10.0.0.1", deviceOf(&buffer, "10.0.0.1"));
+    try testing.expectEqualStrings("2001:db8:0:7::/64", deviceOf(&buffer, "2001:db8:0:7::1"));
+    try testing.expectEqualStrings("2001:db8:0:7::/64", deviceOf(&buffer, "2001:0db8:0000:0007:abcd:1234:5678:9abc"));
+    try testing.expectEqualStrings("192.0.2.4", deviceOf(&buffer, "::ffff:192.0.2.4"));
+    try testing.expectEqualStrings("direct", deviceOf(&buffer, "direct"));
 }
 
 test "old devices are forgotten" {

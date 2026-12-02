@@ -20,6 +20,8 @@ pub const Request = struct {
     now: i64,
     /// The client's IP address, for limiting wrong guesses.
     device: []const u8 = "",
+    /// From the Host header, as the browser sent it.
+    host: []const u8 = "",
 };
 
 pub const Response = struct {
@@ -227,6 +229,9 @@ const Context = struct {
 
     fn qrCode(ctx: *Context) !Response {
         const text = try queryParam(ctx.arena, ctx.req.query, "text") orelse return badRequest(ctx.arena);
+        // Only links to a game on this site, or anyone could hand out QR
+        // codes that point elsewhere, with this site's name on them.
+        if (!joinLink(text, ctx.req.host)) return badRequest(ctx.arena);
         const code = qr.encodeBest(text) catch return badRequest(ctx.arena);
         var out: std.Io.Writer.Allocating = .init(ctx.arena);
         code.writeSvg(&out.writer) catch return error.OutOfMemory;
@@ -474,8 +479,10 @@ const Context = struct {
         const now = ctx.req.now;
         const first = !p.seen;
         const murderer = Store.reveal(ctx.seat.game, p, now) catch |e| return storeError(ctx.arena, e);
+        // Both answers have the same length: HTTPS hides the content, not
+        // the size, so true/false would tell the role to anyone on the Wi-Fi.
         return ok(ctx.arena, .{
-            .murderer = murderer,
+            .role = if (murderer) "murderer" else "innocent",
             .seconds = p.secondsLeft(now),
         }, first);
     }
@@ -499,6 +506,24 @@ const Context = struct {
         return .{ .body = "{}", .changed = true };
     }
 };
+
+/// Whether `text` is the join link of a game on `host`: http(s)://<host>/?code=<six digits>.
+fn joinLink(text: []const u8, host: []const u8) bool {
+    if (host.len == 0) return false;
+    const rest = if (std.mem.startsWith(u8, text, "https://"))
+        text["https://".len..]
+    else if (std.mem.startsWith(u8, text, "http://"))
+        text["http://".len..]
+    else
+        return false;
+    if (!std.mem.startsWith(u8, rest, host)) return false;
+    const path = rest[host.len..];
+    if (!std.mem.startsWith(u8, path, "/?code=")) return false;
+    const code = path["/?code=".len..];
+    if (code.len != 6) return false;
+    for (code) |c| if (!std.ascii.isDigit(c)) return false;
+    return true;
+}
 
 pub fn queryParam(arena: Allocator, query: []const u8, name: []const u8) Allocator.Error!?[]u8 {
     var pairs = std.mem.splitScalar(u8, query, '&');
@@ -598,6 +623,7 @@ const TestApi = struct {
             .token = token,
             .body = body,
             .now = t.now,
+            .host = "example.org",
         });
     }
 
@@ -695,7 +721,7 @@ test "players only learn their own role" {
     const me = try t.call(.GET, "/api/me", anna, "");
     try testing.expect(std.mem.find(u8, me.body, "\"murderer\":") == null);
     try testing.expect(std.mem.find(u8, me.body, "Ben") == null);
-    try testing.expectEqualStrings("{\"murderer\":false,\"seconds\":30}", (try t.call(.POST, "/api/me/reveal", anna, "")).body);
+    try testing.expectEqualStrings("{\"role\":\"innocent\",\"seconds\":30}", (try t.call(.POST, "/api/me/reveal", anna, "")).body);
 
     t.now += Store.show_seconds;
     try testing.expectEqualStrings("seen", try t.field(try t.call(.GET, "/api/me", anna, ""), "state"));
@@ -876,7 +902,7 @@ test "murderers see each other only if the owner allows it, and only if they ask
 
     // Everyone learns that the button exists; the role itself says nothing more.
     try testing.expect(std.mem.find(u8, (try t.call(.GET, "/api/me", anna, "")).body, "\"share_murderers\":true") != null);
-    try testing.expectEqualStrings("{\"murderer\":true,\"seconds\":30}", (try t.call(.POST, "/api/me/reveal", anna, "")).body);
+    try testing.expectEqualStrings("{\"role\":\"murderer\",\"seconds\":30}", (try t.call(.POST, "/api/me/reveal", anna, "")).body);
     try testing.expectEqualStrings("{\"names\":[\"Ben\"]}", (try t.call(.POST, "/api/me/murderers", anna, "")).body);
 
     // Not after the window, and never before looking at the own role.
@@ -1088,6 +1114,19 @@ test "qr codes" {
 
     const long = "/api/qr?text=" ++ @as([qr.max_len + 1]u8, @splat('a'));
     try testing.expectEqual(Status.bad_request, (try t.call(.GET, long, null, "")).status);
+
+    // Only join links for this site.
+    for ([_][]const u8{
+        "https%3A%2F%2Fevil.example%2F%3Fcode%3D123456",
+        "https%3A%2F%2Fexample.org.evil.example%2F%3Fcode%3D123456",
+        "https%3A%2F%2Fexample.org%2Flogin",
+        "https%3A%2F%2Fexample.org%2F%3Fcode%3D12345",
+        "https%3A%2F%2Fexample.org%2F%3Fcode%3D123456%26x%3D1",
+        "javascript%3Aalert(1)",
+    }) |text| {
+        const target = try std.fmt.allocPrint(t.arena.allocator(), "/api/qr?text={s}", .{text});
+        try testing.expectEqual(Status.bad_request, (try t.call(.GET, target, null, "")).status);
+    }
 }
 
 test "query parameters" {
