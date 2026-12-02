@@ -36,6 +36,7 @@ const T = {
     join: "Beitreten",
     storage_warning: "Dein Browser speichert nichts. Schließ diesen Tab nicht, sonst kommst du nicht mehr ins Spiel zurück.",
     use_code: "Kein eigenes Handy? Rolle mit Code ansehen",
+    faq_title: "Fragen und Antworten",
     code_title: "Rolle mit Code ansehen",
     code_hint: "Gib den Code von deiner Karte ein. Auf diesem Gerät wird nichts gespeichert.",
     personal_code: "Dein Code", code_next: "Weiter", cancel: "Abbrechen",
@@ -70,6 +71,7 @@ const T = {
     open_show: "Beitrittsseite öffnen",
     open_show_hint: "Diese Seite kannst du allen zeigen, z. B. mit einem Beamer. Die Spielleitung hier bitte nie zeigen.",
 
+    help: "Hilfe", help_back: "Zurück",
     login_title: "Spielleitung", password: "Passwort", login: "Anmelden", logout: "Abmelden",
     logged_in_as: (name) => `Angemeldet als ${name}`, super_admin: "Hauptadmin",
     games: "Spiele", no_games: "Noch keine Spiele.", drawn_tag: "ausgelost",
@@ -150,6 +152,7 @@ const T = {
     join: "Join",
     storage_warning: "Your browser doesn't save anything. Don't close this tab, or you won't get back into the game.",
     use_code: "No phone of your own? See your role with a code",
+    faq_title: "Questions and answers",
     code_title: "See your role with a code",
     code_hint: "Enter the code from your card. Nothing is saved on this device.",
     personal_code: "Your code", code_next: "Next", cancel: "Cancel",
@@ -184,6 +187,7 @@ const T = {
     open_show: "Open join page",
     open_show_hint: "You can show this page to everyone, e.g. on a projector. Never show this game master view.",
 
+    help: "Help", help_back: "Back",
     login_title: "Game master", password: "Password", login: "Log in", logout: "Log out",
     logged_in_as: (name) => `Logged in as ${name}`, super_admin: "main admin",
     games: "Games", no_games: "No games yet.", drawn_tag: "drawn",
@@ -344,6 +348,8 @@ let onLanguage = () => {};
 function applyLanguage() {
   document.documentElement.lang = lang;
   for (const el of document.querySelectorAll("[data-i18n]")) el.textContent = t()[el.dataset.i18n];
+  // Longer texts are written out once per language.
+  for (const el of document.querySelectorAll("[data-lang]")) el.hidden = el.dataset.lang !== lang;
   $("lang-de").setAttribute("aria-pressed", lang === "de");
   $("lang-en").setAttribute("aria-pressed", lang === "en");
   applyTheme();

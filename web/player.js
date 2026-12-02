@@ -29,6 +29,8 @@ function render() {
   $("borrow-done-row").hidden = !borrowed || role !== null;
   $("leave").hidden = borrowed;
   $("new-game").hidden = borrowed;
+  // Nothing else on screen while a role is shown.
+  $("faq").hidden = role !== null;
 
   if (role !== null) {
     $("role").textContent = role ? t().murderer : t().not_murderer;

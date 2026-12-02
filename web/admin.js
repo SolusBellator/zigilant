@@ -23,6 +23,8 @@ let game = null;
 let poller = null;
 let etag = null; // of the last answer, to wait for the next change
 let mode = null; // "pick" or "remove" while players are being selected
+let helping = false; // the help is open (#hilfe or #help)
+let beforeHelp = ""; // where the help was opened from
 let showMurderers = false;
 const selected = new Set();
 
@@ -50,11 +52,15 @@ function failed(res) {
 
 function render() {
   const loggedIn = session != null && account != null;
-  $("login-view").hidden = session != null;
-  $("account").hidden = !loggedIn;
-  $("games-view").hidden = !loggedIn || code != null;
-  $("game-view").hidden = !loggedIn || code == null || game == null;
-  if (!loggedIn) return;
+  $("help-view").hidden = !helping;
+  $("help-btn").setAttribute("aria-pressed", helping);
+  $("help-btn").title = t().help;
+  $("help-btn").setAttribute("aria-label", t().help);
+  $("login-view").hidden = helping || session != null;
+  $("account").hidden = helping || !loggedIn;
+  $("games-view").hidden = helping || !loggedIn || code != null;
+  $("game-view").hidden = helping || !loggedIn || code == null || game == null;
+  if (helping || !loggedIn) return;
   $("logged-in-as").textContent = t().logged_in_as(account.super ? t().super_admin : account.name);
   if (code == null) renderGames(); else if (game != null) renderGame();
 }
@@ -220,6 +226,13 @@ function startPolling() {
 
 function route() {
   const hash = location.hash.slice(1);
+  helping = hash === "hilfe" || hash === "help";
+  if (helping) {
+    if (poller) poller.stop();
+    render();
+    window.scrollTo(0, 0);
+    return;
+  }
   const next = /^\d{6}$/.test(hash) ? hash : null;
   if (next !== code) {
     code = next;
@@ -238,7 +251,8 @@ function closeGame() {
 }
 
 async function start() {
-  if (session == null) return render();
+  // The help works without logging in.
+  if (session == null) return route();
   const res = await call("GET", "/api/session");
   if (failed(res)) {
     // The server may just be unreachable for a moment.
@@ -372,6 +386,27 @@ $("new-round").onclick = () => {
   change("/api/game/round", {});
 };
 $("back").onclick = closeGame;
+
+$("help-btn").onclick = () => {
+  if (helping) return $("help-back").onclick();
+  beforeHelp = location.hash;
+  location.hash = lang === "de" ? "hilfe" : "help";
+};
+$("help-back").onclick = () => {
+  if (beforeHelp) {
+    location.hash = beforeHelp;
+  } else {
+    history.replaceState(null, "", location.pathname);
+    route();
+  }
+};
+// The address holds the open game, so the contents scroll instead.
+for (const link of document.querySelectorAll("[data-goto]")) {
+  link.onclick = (e) => {
+    e.preventDefault();
+    $(link.dataset.goto).scrollIntoView({ behavior: "smooth" });
+  };
+}
 
 $("delete").onclick = async () => {
   if (!confirm(t().delete_confirm)) return;

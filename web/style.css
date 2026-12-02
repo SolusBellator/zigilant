@@ -100,6 +100,25 @@ a.primary { display: inline-block; text-decoration: none; }
 .account { justify-content: flex-end; margin-bottom: 12px; }
 .new-password { margin-top: 16px; }
 .new-password code { font-size: 22px; font-weight: 700; letter-spacing: .04em; user-select: all; }
+/* Help and questions */
+.docs article { padding: 24px 28px; }
+.docs h2 { font-size: 22px; margin: 0 0 8px; }
+.docs h3 { font-size: 18px; margin: 28px 0 8px; padding-top: 16px; border-top: 1px solid var(--border); scroll-margin-top: 16px; }
+.docs p, .docs li { max-width: 72ch; }
+.docs li { margin: 4px 0; }
+.docs ol.steps > li { margin: 8px 0; }
+.docs code { background: var(--row-alt); border-radius: 4px; padding: 1px 5px; font-size: 14px; }
+.docs .note { margin: 12px 0; }
+.docs .toc { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
+.docs .toc a { display: inline-block; padding: 5px 12px; border: 1px solid var(--border); border-radius: 99px; color: var(--text); text-decoration: none; font-size: 14px; }
+.docs .toc a:hover { border-color: var(--accent); }
+/* The way back stays in reach while scrolling through the help. */
+.docs .back { position: sticky; top: 8px; z-index: 5; width: fit-content; }
+.docs .back button { box-shadow: var(--shadow), 0 0 0 4px var(--bg); }
+.faq summary { font-weight: 600; }
+.faq h3 { font-size: 16px; margin: 16px 0 4px; }
+.faq p { margin: 0 0 8px; }
+@media (max-width: 640px) { .docs article { padding: 18px 16px; } }
 .actions { margin-top: 16px; }
 .actions > p:last-child { margin-bottom: 0; }
 details summary { cursor: pointer; font-weight: 600; }

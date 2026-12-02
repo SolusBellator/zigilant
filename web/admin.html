@@ -18,6 +18,9 @@
       <a href="admin"><svg class="z-mark" viewBox="0 0 153 140" aria-hidden="true"><use href="icon.svg#z"/></svg><span aria-hidden="true">igilant</span></a>
     </h1>
     <div class="spacer"></div>
+    <button class="icon-btn" id="help-btn" type="button">
+      <svg class="theme" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.2a2.6 2.6 0 0 1 5 .9c0 1.7-2.5 2.2-2.5 3.9"/><path d="M12 17h.01" stroke-width="2.6"/></svg>
+    </button>
     <button class="icon-btn" id="lang-de" title="Deutsch" aria-label="Deutsch">
       <svg class="flag" viewBox="0 0 5 3"><rect width="5" height="1" y="0" fill="#000"/><rect width="5" height="1" y="1" fill="#DD0000"/><rect width="5" height="1" y="2" fill="#FFCE00"/></svg>
     </button>
@@ -152,6 +155,168 @@
       </section>
 
       <p id="delete-row"><button class="secondary danger" id="delete" type="button" data-i18n="delete"></button></p>
+    </div>
+
+    <div class="docs" id="help-view" hidden>
+      <p class="back"><button class="secondary" id="help-back" type="button" data-i18n="help_back"></button></p>
+
+      <article class="panel" data-lang="de">
+        <h2>Hilfe für die Spielleitung</h2>
+        <p>Zigilant lost die Mörder für das Mörderspiel aus. Jede Person sieht ihre Rolle genau einmal auf ihrem eigenen Handy, damit später niemand beweisen kann, dass er unschuldig ist.</p>
+        <ul class="toc">
+          <li><a href="#" data-goto="de-ablauf">Ablauf</a></li>
+          <li><a href="#" data-goto="de-beitreten">Beitreten</a></li>
+          <li><a href="#" data-goto="de-ohne-handy">Ohne Handy</a></li>
+          <li><a href="#" data-goto="de-auslosen">Auslosen</a></li>
+          <li><a href="#" data-goto="de-danach">Nach der Auslosung</a></li>
+          <li><a href="#" data-goto="de-rechte">Spielleitungen</a></li>
+          <li><a href="#" data-goto="de-daten">Daten</a></li>
+          <li><a href="#" data-goto="de-probleme">Probleme</a></li>
+        </ul>
+
+        <h3 id="de-ablauf">So läuft ein Spiel ab</h3>
+        <ol class="steps">
+          <li><strong>Spiel anlegen:</strong> Unter „Neues Spiel“ einen Namen eingeben, z. B. „Sommerfreizeit 2026“. Das Spiel bekommt einen sechsstelligen Raumcode.</li>
+          <li><strong>Beitrittsseite zeigen:</strong> „Beitrittsseite öffnen“ öffnet eine Seite mit Code und QR-Code in einem neuen Tab. Die kann per Beamer allen gezeigt werden.</li>
+          <li><strong>Alle treten bei:</strong> Alle scannen den QR-Code oder öffnen die Seite und geben Code und Namen ein. Du siehst die Namen live in der Liste.</li>
+          <li><strong>Beitritt schließen:</strong> Wenn alle drin sind, „Beitritt schließen“. Danach kann niemand mehr Namen hinzufügen.</li>
+          <li><strong>Auslosen:</strong> Anzahl der Mörder wählen und „Auslosen“.</li>
+          <li><strong>Rollen ansehen:</strong> Alle schauen sich ihre Rolle an, am besten so, dass niemand auf den Bildschirm sieht.</li>
+          <li><strong>Münze übergeben:</strong> Mit „Mörder anzeigen“ siehst du, wem du die Münze gibst.</li>
+        </ol>
+        <p class="note">Zeig nie diese Seite der Spielleitung, z. B. auf dem Beamer. Für alle anderen ist nur die Beitrittsseite gedacht.</p>
+
+        <h3 id="de-beitreten">Beitreten und falsche Namen</h3>
+        <p>Den Code kennt jede Person, die die Beitrittsseite sieht. Damit niemand Quatschnamen einträgt:</p>
+        <ul>
+          <li><strong>Beitritt schließen</strong>, sobald alle drin sind. Die Beitrittsseite zeigt dann „Alle sind dabei!“ statt des Codes.</li>
+          <li><strong>Einzelne Namen entfernen</strong> mit dem ✕ neben dem Namen, <strong>mehrere auf einmal</strong> mit „Mehrere entfernen“.</li>
+        </ul>
+        <p>Wer sich vertippt hat, kann vor der Auslosung auf dem eigenen Handy „Austreten“ und neu beitreten. Doppelte Namen gehen nicht; bei zwei gleichen Vornamen hilft der erste Buchstabe des Nachnamens.</p>
+
+        <h3 id="de-ohne-handy">Personen ohne Handy</h3>
+        <ol class="steps">
+          <li>Unter der Liste „Person ohne Handy hinzufügen“ und den Namen eingeben. Das geht auch, wenn der Beitritt geschlossen ist.</li>
+          <li>Die Person bekommt einen Code wie <code>K7MQ-X2PA</code>. „Karten drucken“ druckt für alle ohne Handy eine Karte mit Name, Code und Anleitung. Die Karte gefaltet übergeben.</li>
+          <li>Nach der Auslosung öffnet die Person die Seite auf irgendeinem Handy, tippt auf „Kein eigenes Handy? Rolle mit Code ansehen“ und gibt den Code ein. Auf dem geliehenen Handy wird nichts gespeichert.</li>
+        </ol>
+        <p>Ist eine Karte verloren, steht der Code auch in der Liste neben dem Namen.</p>
+
+        <h3 id="de-auslosen">Auslosen</h3>
+        <p>Gib an, wie viele Mörder es geben soll, und drück „Auslosen“. Es muss mindestens einen Mörder und mindestens eine andere Person geben.</p>
+        <p>Mit „Einzelne Mörder festlegen“ kannst du Personen anhaken, die auf jeden Fall Mörder werden. Die übrigen werden unter allen anderen ausgelost. Hakst du so viele an, wie es Mörder geben soll, wird nichts ausgelost. Für die Mitspielenden sieht beides gleich aus.</p>
+        <p>Nach der Auslosung kann niemand mehr beitreten oder entfernt werden.</p>
+        <p class="note">Der Zufall kommt vom Server, nicht vom Handy oder Browser: Das Betriebssystem liefert die Zufallszahlen, wie sie auch für Verschlüsselung verwendet werden. Beim Auslosen haben alle, die nicht festgelegt sind, die gleiche Chance.</p>
+
+        <h3 id="de-danach">Nach der Auslosung</h3>
+        <ul>
+          <li><strong>Rolle nur einmal:</strong> Jede Person sieht ihre Rolle einmal, 30 Sekunden lang. Geht in dieser Zeit der Bildschirm aus oder lädt die Seite neu, erscheint sie noch einmal. Danach nie wieder, auch nicht auf einem anderen Gerät.</li>
+          <li><strong>Wer hat geschaut?</strong> In der Liste steht „angesehen“ bei allen, die ihre Rolle gesehen haben, und darunter, wie viele es insgesamt sind.</li>
+          <li><strong>Mörder anzeigen:</strong> Die Mörder bleiben verborgen, bis du „Mörder anzeigen“ drückst. So kann niemand über deine Schulter schauen.</li>
+          <li><strong>Neue Runde:</strong> Wird ein Mörder überführt, startet „Neue Runde“ das Spiel neu. Alle bleiben dabei, die Rollen werden zurückgesetzt und der Beitritt öffnet sich wieder, damit Nachzügler dazukommen können. Dann wieder auslosen. Die Seiten der Mitspielenden zeigen „Runde 2“ und so weiter, und alle sehen ihre neue Rolle wieder einmal.</li>
+        </ul>
+
+        <h3 id="de-rechte">Spielleitungen und Rechte</h3>
+        <p>Der <strong>Hauptadmin</strong> meldet sich mit dem Passwort aus der Server-Einstellung an und darf in allen Spielen alles. Nur er kann unter „Weitere Spielleitungen“ andere Spielleitungen hinzufügen und entfernen. Das Passwort einer neuen Spielleitung wird einmal angezeigt; gib es persönlich weiter.</p>
+        <p>Jede Spielleitung kann <strong>eigene Spiele</strong> anlegen und darin alles tun. Unter „Eingeladene Spielleitungen“ lädt sie andere zu ihrem Spiel ein. Wer eingeladen ist, darf:</p>
+        <ul>
+          <li>Personen hinzufügen (auch ohne Handy) und entfernen, Karten drucken,</li>
+          <li>den Beitritt öffnen und schließen,</li>
+          <li>nach der Auslosung die Mörder sehen.</li>
+        </ul>
+        <p>Auslosen, eine neue Runde starten, andere einladen und das Spiel löschen kann nur, wer das Spiel angelegt hat, oder der Hauptadmin. Wird eine Spielleitung entfernt, ist sie sofort abgemeldet; ihre Spiele gehen an den Hauptadmin.</p>
+
+        <h3 id="de-daten">Was gespeichert wird</h3>
+        <p>Gespeichert werden nur die Namen, die eingegeben werden, und die Rollen. Ein Spiel wird 12 Tage nach der letzten Nutzung automatisch gelöscht, mit allen Namen. Das Datum steht in der Spieleliste. Du kannst ein Spiel auch jederzeit selbst löschen.</p>
+        <p>Die Anmeldung als Spielleitung gilt nur für diesen Tab: Wird er geschlossen, bist du abgemeldet, spätestens nach 12 Stunden.</p>
+
+        <h3 id="de-probleme">Wenn etwas nicht klappt</h3>
+        <ul>
+          <li><strong>„Zu viele falsche Versuche“:</strong> Nach fünf falschen Passwörtern oder Codes in einer Minute ist das Gerät eine Minute gesperrt. Im WLAN eines Freizeitheims teilen sich alle Handys oft eine Adresse; dann sind alle zusammen betroffen. Der QR-Code hilft, Tippfehler zu vermeiden.</li>
+          <li><strong>Jemand hat den Tab geschlossen:</strong> Einfach die Seite im selben Browser wieder öffnen. In einem privaten Fenster geht das nicht; dann vor der Auslosung neu beitreten (und den alten Namen entfernen).</li>
+          <li><strong>Jemand hat seine Rolle verpasst:</strong> Sie kann nicht noch einmal angezeigt werden. Wer Mörder ist, siehst du mit „Mörder anzeigen“.</li>
+          <li><strong>Das Spiel ist weg:</strong> Es wurde gelöscht, von Hand oder 12 Tage nach der letzten Nutzung.</li>
+        </ul>
+      </article>
+
+      <article class="panel" data-lang="en" hidden>
+        <h2>Help for game masters</h2>
+        <p>Zigilant draws the murderers for the murder game. Everyone sees their role exactly once, on their own phone, so nobody can prove their innocence later.</p>
+        <ul class="toc">
+          <li><a href="#" data-goto="en-flow">How it works</a></li>
+          <li><a href="#" data-goto="en-joining">Joining</a></li>
+          <li><a href="#" data-goto="en-no-phone">No phone</a></li>
+          <li><a href="#" data-goto="en-draw">Drawing</a></li>
+          <li><a href="#" data-goto="en-after">After the draw</a></li>
+          <li><a href="#" data-goto="en-rights">Game masters</a></li>
+          <li><a href="#" data-goto="en-data">Data</a></li>
+          <li><a href="#" data-goto="en-problems">Problems</a></li>
+        </ul>
+
+        <h3 id="en-flow">How a game works</h3>
+        <ol class="steps">
+          <li><strong>Create a game:</strong> Enter a name under "New game", e.g. "Summer camp 2026". The game gets a six-digit room code.</li>
+          <li><strong>Show the join page:</strong> "Open join page" opens a page with the code and a QR code in a new tab. Put it on a projector for everyone.</li>
+          <li><strong>Everyone joins:</strong> Everyone scans the QR code or opens the site and enters the code and their name. The names show up in your list right away.</li>
+          <li><strong>Close joining:</strong> Once everyone is in, press "Close joining". After that, nobody can add names.</li>
+          <li><strong>Draw:</strong> Choose the number of murderers and press "Draw".</li>
+          <li><strong>Look at the roles:</strong> Everyone looks at their role, ideally where nobody can see their screen.</li>
+          <li><strong>Hand out the coin:</strong> "Show murderers" tells you who gets the coin.</li>
+        </ol>
+        <p class="note">Never show this game master page to others, e.g. on a projector. Only the join page is meant for everyone.</p>
+
+        <h3 id="en-joining">Joining and fake names</h3>
+        <p>Everyone who sees the join page knows the code. To keep out made-up names:</p>
+        <ul>
+          <li><strong>Close joining</strong> once everyone is in. The join page then shows "Everyone's in!" instead of the code.</li>
+          <li><strong>Remove a name</strong> with the ✕ next to it, <strong>several at once</strong> with "Remove several".</li>
+        </ul>
+        <p>Anyone who made a typo can "Leave" on their own phone before the draw and join again. Names must be unique; for two people with the same first name, the first letter of the last name helps.</p>
+
+        <h3 id="en-no-phone">People without a phone</h3>
+        <ol class="steps">
+          <li>Below the list, use "Add a person without a phone" and enter the name. This also works while joining is closed.</li>
+          <li>The person gets a code like <code>K7MQ-X2PA</code>. "Print cards" prints a card with name, code and instructions for everyone without a phone. Hand the card over folded.</li>
+          <li>After the draw, the person opens the site on any phone, taps "No phone of your own? See your role with a code" and enters the code. Nothing is saved on the borrowed phone.</li>
+        </ol>
+        <p>If a card gets lost, the code is also shown next to the name in the list.</p>
+
+        <h3 id="en-draw">Drawing</h3>
+        <p>Enter how many murderers there should be and press "Draw". There must be at least one murderer and at least one other person.</p>
+        <p>"Choose some murderers" lets you tick people who will be murderers for sure. The rest is drawn among everyone else. If you tick as many as there are murderers, nothing is drawn. For the players, both look the same.</p>
+        <p>After the draw, nobody can join or be removed.</p>
+        <p class="note">The randomness comes from the server, not from a phone or browser: the operating system provides the random numbers, the same kind used for encryption. Everyone not chosen by hand has the same chance of being drawn.</p>
+
+        <h3 id="en-after">After the draw</h3>
+        <ul>
+          <li><strong>A role only once:</strong> Everyone sees their role once, for 30 seconds. If the screen locks or the page reloads during that time, it appears again. After that never again, not on another device either.</li>
+          <li><strong>Who has looked?</strong> The list shows "seen" for everyone who has seen their role, and how many have in total.</li>
+          <li><strong>Show murderers:</strong> The murderers stay hidden until you press "Show murderers", so nobody can look over your shoulder.</li>
+          <li><strong>New round:</strong> When a murderer is caught, "New round" restarts the game. Everyone stays in, the roles are reset, and joining opens again for latecomers. Then draw again. The players' pages show "Round 2" and so on, and everyone can see their new role once.</li>
+        </ul>
+
+        <h3 id="en-rights">Game masters and rights</h3>
+        <p>The <strong>main admin</strong> logs in with the password from the server settings and may do everything in every game. Only they can add and remove game masters under "Other game masters". A new game master's password is shown once; pass it on in person.</p>
+        <p>Every game master can create <strong>their own games</strong> and do everything in them. Under "Invited game masters" they invite others to their game. Invited game masters may:</p>
+        <ul>
+          <li>add people (also without a phone), remove people, print cards,</li>
+          <li>open and close joining,</li>
+          <li>see the murderers after the draw.</li>
+        </ul>
+        <p>Drawing, starting a new round, inviting others and deleting the game are up to whoever created the game, or the main admin. A removed game master is logged out at once; their games go to the main admin.</p>
+
+        <h3 id="en-data">What is stored</h3>
+        <p>Only the names people enter and the roles are stored. A game is deleted automatically 12 days after it was last used, with all names. The date is shown in the game list. You can also delete a game yourself at any time.</p>
+        <p>Your game master login only lasts for this tab: closing it logs you out, after 12 hours at the latest.</p>
+
+        <h3 id="en-problems">When something goes wrong</h3>
+        <ul>
+          <li><strong>"Too many wrong attempts":</strong> After five wrong passwords or codes within a minute, the device is blocked for a minute. On a camp Wi-Fi, all phones often share one address, so everyone is affected together. The QR code helps avoid typos.</li>
+          <li><strong>Someone closed the tab:</strong> Just open the site again in the same browser. That doesn't work in a private window; then join again before the draw (and remove the old name).</li>
+          <li><strong>Someone missed their role:</strong> It can't be shown again. "Show murderers" tells you whether they are a murderer.</li>
+          <li><strong>The game is gone:</strong> It was deleted, by hand or 12 days after it was last used.</li>
+        </ul>
+      </article>
     </div>
   </main>
 
