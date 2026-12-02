@@ -22,4 +22,5 @@ ENV ZIGILANT_PORT=8080 ZIGILANT_DATA=/data/games.json ZIGILANT_WEB=/web
 USER 65534:65534
 VOLUME /data
 EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=10s --start-period=5s CMD ["/zigilant", "--health"]
 ENTRYPOINT ["/zigilant"]

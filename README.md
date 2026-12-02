@@ -47,6 +47,7 @@ The server speaks plain HTTP on port 8080; put it behind a reverse proxy (Caddy,
 Traefik) for HTTPS. Wrong passwords and codes are limited to five per minute per client
 address, taken from `X-Forwarded-For`. That header must come from the proxy, so the port
 must not be reachable from outside; the compose file only opens it on `127.0.0.1`.
+The image checks itself every 30 seconds, so `docker ps` shows whether the server answers.
 
 Settings (environment variables, e.g. in `.env`):
 

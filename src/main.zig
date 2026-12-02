@@ -9,9 +9,11 @@ const api = zigilant.api;
 const log = std.log.scoped(.zigilant);
 
 const usage =
-    \\Usage: zigilant [--version]
+    \\Usage: zigilant [--version | --health]
     \\
-    \\Serves the murder game draw over HTTP. Settings come from the environment:
+    \\Serves the murder game draw over HTTP. With --health, asks the server
+    \\running on ZIGILANT_PORT whether it answers, and exits with 0 if it does.
+    \\Settings come from the environment:
     \\
     \\  ZIGILANT_SUPER_ADMIN_PASSWORD  the super admin's password (required)
     \\  ZIGILANT_PORT                  port to listen on (default 8080)
@@ -298,6 +300,26 @@ fn sendJson(request: *std.http.Server.Request, status: std.http.Status, body: []
     try send(request, status, "application/json; charset=utf-8", body);
 }
 
+/// For Docker's health check, which can't use curl in an image built from
+/// scratch: does the local server answer a plain request? A server that
+/// hangs is caught by Docker's own timeout for the check.
+fn healthy(io: Io, init: std.process.Init) bool {
+    const port = std.fmt.parseInt(u16, env(init, "ZIGILANT_PORT") orelse "8080", 10) catch return false;
+    const address = Io.net.IpAddress.parse("127.0.0.1", port) catch return false;
+    const stream = address.connect(io, .{ .mode = .stream }) catch return false;
+    defer stream.close(io);
+
+    var write_buffer: [128]u8 = undefined;
+    var writer = stream.writer(io, &write_buffer);
+    writer.interface.writeAll("GET /api/config HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n") catch return false;
+    writer.interface.flush() catch return false;
+
+    var read_buffer: [256]u8 = undefined;
+    var reader = stream.reader(io, &read_buffer);
+    const status = reader.interface.peek("HTTP/1.1 200".len) catch return false;
+    return std.mem.eql(u8, status, "HTTP/1.1 200");
+}
+
 fn env(init: std.process.Init, name: []const u8) ?[]const u8 {
     const value = init.environ_map.get(name) orelse return null;
     return if (value.len == 0) null else value;
@@ -317,7 +339,9 @@ pub fn main(init: std.process.Init) !void {
     if (args.len > 1) {
         var buffer: [1024]u8 = undefined;
         var stdout: Io.File.Writer = .init(.stdout(), io, &buffer);
-        if (std.mem.eql(u8, args[1], "--version")) {
+        if (std.mem.eql(u8, args[1], "--health")) {
+            std.process.exit(if (healthy(io, init)) 0 else 1);
+        } else if (std.mem.eql(u8, args[1], "--version")) {
             try stdout.interface.print("zigilant {s}\n", .{zigilant.version});
         } else {
             try stdout.interface.writeAll(usage);
