@@ -48,6 +48,7 @@ const Route = enum {
     remove,
     draw,
     pick,
+    round,
     delete,
     access,
     admins,
@@ -78,6 +79,7 @@ const routes = std.StaticStringMap(struct { Route, Access }).initComptime(.{
     .{ "POST /api/game/remove", .{ .remove, .admin } },
     .{ "POST /api/game/draw", .{ .draw, .admin } },
     .{ "POST /api/game/pick", .{ .pick, .admin } },
+    .{ "POST /api/game/round", .{ .round, .admin } },
     .{ "POST /api/game/delete", .{ .delete, .admin } },
     .{ "POST /api/game/access", .{ .access, .super_admin } },
     .{ "GET /api/admins", .{ .admins, .super_admin } },
@@ -92,9 +94,19 @@ const routes = std.StaticStringMap(struct { Route, Access }).initComptime(.{
 });
 
 pub fn handle(arena: Allocator, store: *Store, config: Config, req: Request) Allocator.Error!Response {
+    const deleted = store.deleteUnusedGames(req.now);
+    var ctx: Context = .{ .arena = arena, .store = store, .config = config, .req = req };
+    var response = try dispatch(&ctx);
+    if (deleted or ctx.save) response.changed = true;
+    return response;
+}
+
+fn dispatch(ctx: *Context) Allocator.Error!Response {
+    const arena = ctx.arena;
+    const store = ctx.store;
+    const req = ctx.req;
     const key = try std.fmt.allocPrint(arena, "{t} {s}", .{ req.method, req.path });
     const route, const access = routes.get(key) orelse return fail(arena, .not_found, "not_found");
-    var ctx: Context = .{ .arena = arena, .store = store, .config = config, .req = req };
     const token = req.token orelse "";
 
     switch (access) {
@@ -104,11 +116,14 @@ pub fn handle(arena: Allocator, store: *Store, config: Config, req: Request) All
             if (access == .super_admin and session.admin != Store.super_admin) return fail(arena, .forbidden, "not_super_admin");
             ctx.session = session;
         },
-        .player => ctx.seat = store.seatByToken(token) orelse return fail(arena, .unauthorized, "unknown_token"),
+        .player => {
+            ctx.seat = store.seatByToken(token) orelse return fail(arena, .unauthorized, "unknown_token");
+            ctx.touch(ctx.seat.game);
+        },
     }
 
     return switch (route) {
-        .config => ok(arena, .{ .version = config.version }, false),
+        .config => ok(arena, .{ .version = ctx.config.version }, false),
         .public => ctx.publicState(),
         .qr => ctx.qrCode(),
         .login => ctx.login(),
@@ -116,18 +131,20 @@ pub fn handle(arena: Allocator, store: *Store, config: Config, req: Request) All
         .session => ctx.sessionInfo(),
         .games => ctx.listGames(),
         .create => ctx.createGame(),
-        .game, .add, .remove, .draw, .pick, .delete, .access => {
+        .game, .add, .remove, .draw, .pick, .round, .delete, .access => {
             const code = try ctx.gameCode() orelse return badRequest(arena);
             const game = store.gameByCode(code) orelse return fail(arena, .not_found, "no_such_game");
             // Games without access look like games that don't exist.
             if (!game.allows(ctx.session.admin)) return fail(arena, .not_found, "no_such_game");
+            if (route == .delete) return ctx.deleteGame(game);
+            ctx.touch(game);
             return switch (route) {
                 .game => ctx.gameState(game),
                 .add => ctx.addWithoutPhone(game),
                 .remove => ctx.removePlayer(game),
                 .draw => ctx.draw(game),
                 .pick => ctx.pick(game),
-                .delete => ctx.deleteGame(game),
+                .round => ctx.newRound(game),
                 .access => ctx.setAccess(game),
                 else => unreachable,
             };
@@ -151,6 +168,15 @@ const Context = struct {
     req: Request,
     session: Store.Session = undefined,
     seat: Store.Seat = undefined,
+    /// Save even if nothing else changed.
+    save: bool = false,
+
+    /// Any use keeps a game from being deleted. Saved at most once an hour
+    /// if that is all that happened.
+    fn touch(ctx: *Context, game: *Store.Game) void {
+        if (ctx.req.now - game.last_active >= 60 * 60) ctx.save = true;
+        game.last_active = ctx.req.now;
+    }
 
     fn parse(ctx: *Context, comptime T: type) ?T {
         return std.json.parseFromSliceLeaky(T, ctx.arena, ctx.req.body, .{
@@ -169,9 +195,11 @@ const Context = struct {
     fn publicState(ctx: *Context) !Response {
         const code = try queryParam(ctx.arena, ctx.req.query, "code") orelse return badRequest(ctx.arena);
         const game = ctx.store.gameByCode(code) orelse return fail(ctx.arena, .not_found, "no_such_game");
+        ctx.touch(game);
         return ok(ctx.arena, .{
             .code = &game.code,
             .title = game.title,
+            .round = game.round,
             .players = game.players.items.len,
             .drawn = game.drawn,
         }, false);
@@ -212,18 +240,25 @@ const Context = struct {
     }
 
     fn listGames(ctx: *Context) !Response {
-        const Entry = struct { code: []const u8, title: []const u8, players: usize, drawn: bool };
+        const Entry = struct { code: []const u8, title: []const u8, round: u32, players: usize, drawn: bool, deleted_at: i64 };
         var games: std.ArrayList(Entry) = .empty;
         for (ctx.store.games.items) |g| {
             if (!g.allows(ctx.session.admin)) continue;
-            try games.append(ctx.arena, .{ .code = &g.code, .title = g.title, .players = g.players.items.len, .drawn = g.drawn });
+            try games.append(ctx.arena, .{
+                .code = &g.code,
+                .title = g.title,
+                .round = g.round,
+                .players = g.players.items.len,
+                .drawn = g.drawn,
+                .deleted_at = g.last_active + Store.keep_seconds,
+            });
         }
         return ok(ctx.arena, games.items, false);
     }
 
     fn createGame(ctx: *Context) !Response {
         const body = ctx.parse(struct { title: []const u8 = "" }) orelse return badRequest(ctx.arena);
-        const game = ctx.store.createGame(body.title, ctx.session.admin) catch |e| return storeError(ctx.arena, e);
+        const game = ctx.store.createGame(body.title, ctx.session.admin, ctx.req.now) catch |e| return storeError(ctx.arena, e);
         return ctx.changed(game);
     }
 
@@ -243,7 +278,9 @@ const Context = struct {
         return ok(ctx.arena, .{
             .code = &game.code,
             .title = game.title,
+            .round = game.round,
             .drawn = game.drawn,
+            .deleted_at = game.last_active + Store.keep_seconds,
             .players = players,
             // Only the super admin manages who else may run the game.
             .access = if (is_super) game.access.items else null,
@@ -277,6 +314,11 @@ const Context = struct {
     fn pick(ctx: *Context, game: *Store.Game) !Response {
         const body = ctx.parse(struct { ids: []const u32 }) orelse return badRequest(ctx.arena);
         ctx.store.pick(game, body.ids) catch |e| return storeError(ctx.arena, e);
+        return ctx.changed(game);
+    }
+
+    fn newRound(ctx: *Context, game: *Store.Game) !Response {
+        Store.newRound(game) catch |e| return storeError(ctx.arena, e);
         return ctx.changed(game);
     }
 
@@ -322,6 +364,7 @@ const Context = struct {
             if (c != ' ') try code.append(ctx.arena, c);
         }
         const game = ctx.store.gameByCode(code.items) orelse return fail(ctx.arena, .not_found, "no_such_game");
+        ctx.touch(game);
         const p = ctx.store.join(game, body.name) catch |e| return storeError(ctx.arena, e);
         return ok(ctx.arena, .{ .token = &p.token }, true);
     }
@@ -334,6 +377,7 @@ const Context = struct {
             error.UnknownCode => fail(ctx.arena, .not_found, "unknown_code"),
             error.TooManyAttempts => fail(ctx.arena, .too_many_requests, "too_many_attempts"),
         };
+        ctx.touch(seat.game);
         return ok(ctx.arena, .{ .token = &seat.player.token }, false);
     }
 
@@ -351,6 +395,7 @@ const Context = struct {
         return ok(ctx.arena, .{
             .name = p.name,
             .title = game.title,
+            .round = game.round,
             .code = &game.code,
             .players = game.players.items.len,
             .state = state,
@@ -643,7 +688,7 @@ test "game masters only see the games they were given" {
     try testing.expectEqual(Status.not_found, (try t.call(.GET, game_y, lena, "")).status);
     try testing.expectEqual(Status.not_found, (try t.call(.POST, "/api/game/draw", lena, draw_z)).status);
     try testing.expectEqualStrings(
-        try t.print("[{{\"code\":\"{s}\",\"title\":\"Lenas Spiel\",\"players\":0,\"drawn\":false}}]", .{own}),
+        try t.print("[{{\"code\":\"{s}\",\"title\":\"Lenas Spiel\",\"round\":1,\"players\":0,\"drawn\":false,\"deleted_at\":{d}}}]", .{ own, t.now + Store.keep_seconds }),
         (try t.call(.GET, "/api/games", lena, "")).body,
     );
 
@@ -699,6 +744,56 @@ test "a player without a phone" {
     try testing.expectEqual(Status.not_found, (try t.call(.POST, "/api/code", null, "{\"code\":\"AAAA-AAAA\"}")).status);
 }
 
+test "a new round" {
+    var t: TestApi = undefined;
+    t.init();
+    defer t.deinit();
+
+    const admin = try t.login("geheim");
+    const code = try t.createGame(admin, "Camp");
+    const anna = try t.join(code, "Anna");
+    _ = try t.join(code, "Ben");
+    const body = try t.print("{{\"code\":\"{s}\"}}", .{code});
+
+    try testing.expectEqual(Status.conflict, (try t.call(.POST, "/api/game/round", admin, body)).status);
+    _ = try t.call(.POST, "/api/game/draw", admin, try t.print("{{\"code\":\"{s}\",\"count\":1}}", .{code}));
+    _ = try t.call(.POST, "/api/me/reveal", anna, "");
+    t.now += Store.show_seconds;
+    try testing.expectEqualStrings("seen", try t.field(try t.call(.GET, "/api/me", anna, ""), "state"));
+
+    const round = try t.call(.POST, "/api/game/round", admin, body);
+    try testing.expectEqual(Status.ok, round.status);
+    try testing.expect(round.changed);
+    const me = try t.call(.GET, "/api/me", anna, "");
+    try testing.expectEqualStrings("waiting", try t.field(me, "state"));
+    try testing.expect(std.mem.find(u8, me.body, "\"round\":2") != null);
+
+    _ = try t.join(code, "Late");
+    _ = try t.call(.POST, "/api/game/draw", admin, try t.print("{{\"code\":\"{s}\",\"count\":1}}", .{code}));
+    try testing.expectEqual(Status.ok, (try t.call(.POST, "/api/me/reveal", anna, "")).status);
+}
+
+test "games nobody uses are deleted" {
+    var t: TestApi = undefined;
+    t.init();
+    defer t.deinit();
+
+    const admin = try t.login("geheim");
+    const used = try t.createGame(admin, "used");
+    const unused = try t.createGame(admin, "unused");
+    const anna = try t.join(used, "Anna");
+
+    // A player's page keeps the game alive.
+    t.now += Store.keep_seconds - 10;
+    _ = try t.call(.GET, "/api/me", anna, "");
+    t.now += 10;
+    // Any request deletes old games, and the deletion is saved.
+    try testing.expect((try t.call(.GET, try t.print("/api/public?code={s}", .{used}), null, "")).changed);
+    const list = try t.call(.GET, "/api/games", try t.login("geheim"), "");
+    try testing.expect(std.mem.find(u8, list.body, used) != null);
+    try testing.expect(std.mem.find(u8, list.body, unused) == null);
+}
+
 test "wrong passwords" {
     var t: TestApi = undefined;
     t.init();
@@ -720,7 +815,7 @@ test "the public view shows no names" {
 
     const public = try t.call(.GET, try t.print("/api/public?code={s}", .{code}), null, "");
     try testing.expectEqualStrings(
-        try t.print("{{\"code\":\"{s}\",\"title\":\"Camp\",\"players\":1,\"drawn\":false}}", .{code}),
+        try t.print("{{\"code\":\"{s}\",\"title\":\"Camp\",\"round\":1,\"players\":1,\"drawn\":false}}", .{code}),
         public.body,
     );
     try testing.expectEqual(Status.not_found, (try t.call(.GET, "/api/public?code=000000", null, "")).status);

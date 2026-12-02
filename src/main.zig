@@ -232,10 +232,16 @@ pub fn main(init: std.process.Init) !void {
 
     if (Io.Dir.cwd().readFileAlloc(io, data_path, gpa, .limited(64 * 1024 * 1024))) |saved| {
         defer gpa.free(saved);
-        app.store.loadJson(saved) catch |e| {
+        const now = Io.Clock.real.now(io).toSeconds();
+        app.store.loadJson(saved, now) catch |e| {
             log.err("cannot load {s}: {t}", .{ data_path, e });
             std.process.exit(1);
         };
+        if (app.store.deleteUnusedGames(now)) {
+            var arena: std.heap.ArenaAllocator = .init(gpa);
+            defer arena.deinit();
+            app.save(arena.allocator());
+        }
     } else |e| switch (e) {
         error.FileNotFound => {},
         else => {

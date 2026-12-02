@@ -65,6 +65,7 @@ function renderGames() {
     h("a", { class: "name", href: "#" + g.code }, g.title || formatCode(g.code)),
     h("span", { class: "seen" }, formatCode(g.code)),
     h("span", { class: "seen" }, g.drawn ? t().drawn_tag : t().players(g.players)),
+    h("span", { class: "seen" }, t().deleted_on(formatDate(g.deleted_at))),
   )));
 
   $("admins-panel").hidden = !account.super;
@@ -82,7 +83,8 @@ function renderGames() {
 }
 
 function renderGame() {
-  $("game-title").textContent = game.title || formatCode(game.code);
+  const title = game.title || formatCode(game.code);
+  $("game-title").textContent = game.round > 1 ? title + " · " + t().round(game.round) : title;
   $("code").textContent = formatCode(game.code);
   $("show-link").href = "show?code=" + game.code;
 
@@ -315,6 +317,14 @@ $("pick").onclick = () => {
 };
 
 $("toggle-murderers").onclick = () => { showMurderers = !showMurderers; render(); };
+
+$("new-round").onclick = () => {
+  if (!confirm(t().round_confirm)) return;
+  showMurderers = false;
+  picking = false;
+  selected.clear();
+  change("/api/game/round", {});
+};
 $("back").onclick = closeGame;
 
 $("delete").onclick = async () => {

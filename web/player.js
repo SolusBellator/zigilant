@@ -42,9 +42,13 @@ function render() {
       $("game-title").textContent = me.title;
       $("game-title").hidden = !me.title;
       $("player-count").textContent = t().players(me.players);
+      $("round-info").textContent = t().round_waiting(me.round);
+      $("round-info").hidden = me.round === 1;
       $("wait-text").textContent = borrowed ? t().borrowed_wait : t().wait;
       return show("wait-view");
-    case "drawn": return show("drawn-view");
+    case "drawn":
+      $("drawn-title").textContent = me.round === 1 ? t().drawn_title : t().drawn_title_round(me.round);
+      return show("drawn-view");
     case "showing": return show(null); // reveal() is on its way
     default: return show("seen-view");
   }
@@ -81,8 +85,12 @@ async function refresh() {
   }
   if (!res.ok) return showError(res.data.error);
   showError(null);
+  // A new round: the role on screen is no longer valid.
+  if (me && res.data.round !== me.round) stopRole();
   me = res.data;
-  if (me.state !== "waiting" || borrowed) poller.stop();
+  // Someone with a personal code checks once; everyone else keeps watching
+  // for the draw and for new rounds.
+  if (borrowed) poller.stop();
   if (me.state === "showing" && role === null) return reveal();
   render();
 }

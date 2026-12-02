@@ -47,6 +47,9 @@ const T = {
     leave: "Austreten",
     leave_confirm: "Wirklich austreten?",
     drawn_title: "Es wurde ausgelost!",
+    drawn_title_round: (n) => `Runde ${n}: Es wurde neu ausgelost!`,
+    round_waiting: (n) => `Runde ${n}: Gleich wird neu ausgelost. Deine alte Rolle gilt nicht mehr.`,
+    round: (n) => `Runde ${n}`,
     drawn_text: "Deine Rolle wird nur ein einziges Mal angezeigt, für 30 Sekunden. Schau sie dir an, wenn niemand auf deinen Bildschirm sehen kann.",
     show_role: "Meine Rolle anzeigen",
     you_are: "Du bist",
@@ -98,6 +101,9 @@ const T = {
     murderer_tag: "Mörder", seen: "angesehen",
     back: "Alle Spiele",
     delete: "Spiel löschen", delete_confirm: "Spiel endgültig löschen?",
+    new_round: "Neue Runde",
+    round_confirm: "Neue Runde starten? Alle Rollen werden zurückgesetzt und es kann wieder beigetreten werden. Danach lost du neu aus.",
+    deleted_on: (date) => `wird am ${date} gelöscht`,
 
     errors: {
       network: "Keine Verbindung zum Server.",
@@ -107,6 +113,7 @@ const T = {
       title_invalid: "Der Name des Spiels ist zu lang.",
       game_full: "Das Spiel ist voll.",
       already_drawn: "Es wurde schon ausgelost.",
+      not_drawn: "Es wurde noch nicht ausgelost.",
       bad_count: "Es muss mindestens einen Mörder und mindestens eine andere Person geben.",
       wrong_password: "Falsches Passwort.",
       unknown_code: "Diesen Code gibt es nicht. Schau noch einmal auf deine Karte.",
@@ -137,6 +144,9 @@ const T = {
     leave: "Leave",
     leave_confirm: "Really leave the game?",
     drawn_title: "The draw is done!",
+    drawn_title_round: (n) => `Round ${n}: a new draw is done!`,
+    round_waiting: (n) => `Round ${n}: a new draw is coming up. Your old role no longer counts.`,
+    round: (n) => `Round ${n}`,
     drawn_text: "Your role is shown only once, for 30 seconds. Look at it when nobody can see your screen.",
     show_role: "Show my role",
     you_are: "You are",
@@ -188,6 +198,9 @@ const T = {
     murderer_tag: "Murderer", seen: "seen",
     back: "All games",
     delete: "Delete game", delete_confirm: "Delete this game for good?",
+    new_round: "New round",
+    round_confirm: "Start a new round? All roles are reset and people can join again. Then you draw again.",
+    deleted_on: (date) => `deleted on ${date}`,
 
     errors: {
       network: "Can't reach the server.",
@@ -197,6 +210,7 @@ const T = {
       title_invalid: "The name of the game is too long.",
       game_full: "The game is full.",
       already_drawn: "The draw has already happened.",
+      not_drawn: "There hasn't been a draw yet.",
       bad_count: "There must be at least one murderer and at least one other person.",
       wrong_password: "Wrong password.",
       unknown_code: "This code doesn't exist. Take another look at your card.",
@@ -247,6 +261,11 @@ async function api(method, path, token, body) {
 
 function formatCode(code) {
   return code.slice(0, 3) + " " + code.slice(3);
+}
+
+/** Unix seconds as a date in the page's language, e.g. "14.12.2026". */
+function formatDate(seconds) {
+  return new Date(seconds * 1000).toLocaleDateString(lang === "de" ? "de-DE" : "en-GB");
 }
 
 /** Calls `fn` now and then every few seconds while the page is visible. */

@@ -7,7 +7,8 @@ function render() {
   $("join-info").hidden = !game || game.drawn;
   $("drawn-info").hidden = !game || !game.drawn;
   if (!game) return;
-  const title = game.title || t().show_title;
+  const name = game.title || t().show_title;
+  const title = game.round > 1 ? name + " · " + t().round(game.round) : name;
   $("title").textContent = title;
   $("drawn-title").textContent = title;
   $("host").textContent = location.host;

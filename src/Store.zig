@@ -20,6 +20,8 @@ pub const session_seconds = 12 * 60 * 60;
 pub const max_failed_logins = 10;
 /// Wrong personal codes allowed per minute, for everyone together.
 pub const max_failed_codes = 20;
+/// Games nobody used for this long are deleted, names and all.
+pub const keep_seconds = 12 * 24 * 60 * 60;
 
 pub const Code = [code_len]u8;
 pub const Token = [32]u8;
@@ -68,6 +70,10 @@ pub const Player = struct {
 pub const Game = struct {
     code: Code,
     title: []u8,
+    /// Counts up with every new draw for the same players.
+    round: u32 = 1,
+    /// Unix time; the game is deleted `keep_seconds` after this.
+    last_active: i64,
     drawn: bool = false,
     next_id: u32 = 1,
     players: std.ArrayList(Player) = .empty,
@@ -151,7 +157,7 @@ fn freeGame(store: *Store, game: *Game) void {
 }
 
 /// The admin who creates a game may run it.
-pub fn createGame(store: *Store, title: []const u8, creator: u32) Error!*Game {
+pub fn createGame(store: *Store, title: []const u8, creator: u32, now: i64) Error!*Game {
     if (store.games.items.len >= max_games) return error.TooManyGames;
     const clean = cleanText(title, max_title_len, true) orelse return error.TitleInvalid;
 
@@ -160,6 +166,7 @@ pub fn createGame(store: *Store, title: []const u8, creator: u32) Error!*Game {
     game.* = .{
         .code = store.newCode(),
         .title = try store.gpa.dupe(u8, clean),
+        .last_active = now,
     };
     errdefer store.gpa.free(game.title);
     if (creator != super_admin) try game.access.append(store.gpa, creator);
@@ -183,6 +190,35 @@ pub fn deleteGame(store: *Store, game: *Game) void {
             return;
         }
     }
+}
+
+/// Returns whether any game was deleted.
+pub fn deleteUnusedGames(store: *Store, now: i64) bool {
+    var deleted = false;
+    var i: usize = 0;
+    while (i < store.games.items.len) {
+        const game = store.games.items[i];
+        if (now - game.last_active >= keep_seconds) {
+            _ = store.games.orderedRemove(i);
+            store.freeGame(game);
+            deleted = true;
+        } else {
+            i += 1;
+        }
+    }
+    return deleted;
+}
+
+/// Same players, new roles: joining opens again until the next draw.
+pub fn newRound(game: *Game) Error!void {
+    if (!game.drawn) return error.NotDrawn;
+    for (game.players.items) |*p| {
+        p.murderer = false;
+        p.seen = false;
+        p.seen_at = 0;
+    }
+    game.drawn = false;
+    game.round += 1;
 }
 
 pub fn gameByCode(store: *Store, code: []const u8) ?*Game {
@@ -513,6 +549,9 @@ const SavedPlayer = struct {
 const SavedGame = struct {
     code: []const u8,
     title: []const u8,
+    round: u32 = 1,
+    /// Missing in files from before games were deleted automatically.
+    last_active: ?i64 = null,
     drawn: bool,
     next_id: u32,
     players: []const SavedPlayer,
@@ -550,6 +589,8 @@ pub fn toJson(store: *const Store, arena: Allocator) Allocator.Error![]u8 {
         s.* = .{
             .code = &game.code,
             .title = game.title,
+            .round = game.round,
+            .last_active = game.last_active,
             .drawn = game.drawn,
             .next_id = game.next_id,
             .players = players,
@@ -570,7 +611,7 @@ pub fn toJson(store: *const Store, arena: Allocator) Allocator.Error![]u8 {
 pub const LoadError = Allocator.Error || error{InvalidSaveFile};
 
 /// Replaces the store's games and admins with the ones in `json`.
-pub fn loadJson(store: *Store, json: []const u8) LoadError!void {
+pub fn loadJson(store: *Store, json: []const u8, now: i64) LoadError!void {
     var arena_state: std.heap.ArenaAllocator = .init(store.gpa);
     defer arena_state.deinit();
     const saved = std.json.parseFromSliceLeaky(Saved, arena_state.allocator(), json, .{
@@ -591,6 +632,8 @@ pub fn loadJson(store: *Store, json: []const u8) LoadError!void {
                 store.gpa.destroy(game);
                 return e;
             },
+            .round = s.round,
+            .last_active = s.last_active orelse now,
             .drawn = s.drawn,
             .next_id = s.next_id,
         };
@@ -660,7 +703,7 @@ test "join checks names" {
     var prng: std.Random.DefaultPrng = undefined;
     var store = testStore(&prng);
     defer store.deinit();
-    const game = try store.createGame("Sommerfreizeit", super_admin);
+    const game = try store.createGame("Sommerfreizeit", super_admin, t0);
 
     const anna = try store.join(game, "  Anna ");
     try testing.expectEqualStrings("Anna", anna.name);
@@ -676,8 +719,8 @@ test "codes and tokens find their game" {
     var prng: std.Random.DefaultPrng = undefined;
     var store = testStore(&prng);
     defer store.deinit();
-    const a = try store.createGame("", super_admin);
-    const b = try store.createGame("B", super_admin);
+    const a = try store.createGame("", super_admin, t0);
+    const b = try store.createGame("B", super_admin, t0);
     try testing.expect(!std.mem.eql(u8, &a.code, &b.code));
     try testing.expectEqual(b, store.gameByCode(&b.code).?);
     try testing.expectEqual(null, store.gameByCode("nope"));
@@ -744,8 +787,8 @@ test "access to games" {
 
     const lena = (try store.addAdmin("Lena")).admin.id;
     const max = (try store.addAdmin("Max")).admin.id;
-    const y = try store.createGame("Y", super_admin);
-    const z = try store.createGame("Z", lena);
+    const y = try store.createGame("Y", super_admin, t0);
+    const z = try store.createGame("Z", lena, t0);
 
     try testing.expect(y.allows(super_admin) and z.allows(super_admin));
     try testing.expect(z.allows(lena) and !y.allows(lena));
@@ -766,7 +809,7 @@ test "players without a phone use their personal code" {
     var prng: std.Random.DefaultPrng = undefined;
     var store = testStore(&prng);
     defer store.deinit();
-    const game = try store.createGame("", super_admin);
+    const game = try store.createGame("", super_admin, t0);
     _ = try store.join(game, "Anna");
     const ben = try store.addWithoutPhone(game, "Ben");
     const code = ben.personal.?;
@@ -792,7 +835,7 @@ test "guessing personal codes is limited" {
     var prng: std.Random.DefaultPrng = undefined;
     var store = testStore(&prng);
     defer store.deinit();
-    const game = try store.createGame("", super_admin);
+    const game = try store.createGame("", super_admin, t0);
     const code = (try store.addWithoutPhone(game, "Ben")).personal.?;
 
     for (0..max_failed_codes) |_| try testing.expectError(error.UnknownCode, store.seatByPersonalCode("AAAA-AAAA", t0));
@@ -814,7 +857,7 @@ test "draw picks exactly count murderers" {
     var prng: std.Random.DefaultPrng = undefined;
     var store = testStore(&prng);
     defer store.deinit();
-    const game = try store.createGame("", super_admin);
+    const game = try store.createGame("", super_admin, t0);
     try addPlayers(&store, game, &.{ "A", "B", "C", "D", "E", "F" });
 
     try testing.expectError(error.BadCount, store.draw(game, 0));
@@ -837,7 +880,7 @@ test "draw gives everyone a fair chance" {
     var hits: [5]u32 = @splat(0);
     const rounds = 5000;
     for (0..rounds) |_| {
-        const game = try store.createGame("", super_admin);
+        const game = try store.createGame("", super_admin, t0);
         try addPlayers(&store, game, &.{ "A", "B", "C", "D", "E" });
         try store.draw(game, 1);
         for (game.players.items, 0..) |p, i| hits[i] += @intFromBool(p.murderer);
@@ -850,7 +893,7 @@ test "pick sets the chosen players" {
     var prng: std.Random.DefaultPrng = undefined;
     var store = testStore(&prng);
     defer store.deinit();
-    const game = try store.createGame("", super_admin);
+    const game = try store.createGame("", super_admin, t0);
     try addPlayers(&store, game, &.{ "A", "B", "C" });
 
     try testing.expectError(error.NoSuchPlayer, store.pick(game, &.{9}));
@@ -866,7 +909,7 @@ test "a role is shown only once" {
     var prng: std.Random.DefaultPrng = undefined;
     var store = testStore(&prng);
     defer store.deinit();
-    const game = try store.createGame("", super_admin);
+    const game = try store.createGame("", super_admin, t0);
     try addPlayers(&store, game, &.{ "A", "B" });
     const a = game.player(1).?;
 
@@ -883,7 +926,7 @@ test "hiding a role ends the window" {
     var prng: std.Random.DefaultPrng = undefined;
     var store = testStore(&prng);
     defer store.deinit();
-    const game = try store.createGame("", super_admin);
+    const game = try store.createGame("", super_admin, t0);
     try addPlayers(&store, game, &.{ "A", "B" });
     try store.draw(game, 1);
     const a = game.player(1).?;
@@ -898,7 +941,7 @@ test "removing a player keeps the other ids" {
     var prng: std.Random.DefaultPrng = undefined;
     var store = testStore(&prng);
     defer store.deinit();
-    const game = try store.createGame("", super_admin);
+    const game = try store.createGame("", super_admin, t0);
     try addPlayers(&store, game, &.{ "A", "B", "C" });
     try store.removePlayer(game, 2);
     try testing.expectError(error.NoSuchPlayer, store.removePlayer(game, 2));
@@ -911,13 +954,13 @@ test "save and load" {
     var prng: std.Random.DefaultPrng = undefined;
     var store = testStore(&prng);
     defer store.deinit();
-    const game = try store.createGame("Camp \"2026\"", super_admin);
+    const game = try store.createGame("Camp \"2026\"", super_admin, t0);
     try addPlayers(&store, game, &.{ "Anna", "Ben", "Clara" });
     const dora = (try store.addWithoutPhone(game, "Dora")).personal.?;
     try store.removePlayer(game, 1);
     try store.draw(game, 1);
     _ = try reveal(game, game.player(2).?, t0);
-    _ = try store.createGame("", super_admin);
+    _ = try store.createGame("", super_admin, t0);
     const kept = try store.addAdmin("Kept");
     const kept_password = kept.password;
     try store.setAccess(game, kept.admin.id, true);
@@ -929,8 +972,8 @@ test "save and load" {
 
     var loaded = testStore(&prng);
     defer loaded.deinit();
-    _ = try loaded.createGame("replaced", super_admin);
-    try loaded.loadJson(json);
+    _ = try loaded.createGame("replaced", super_admin, t0);
+    try loaded.loadJson(json, t0);
     try testing.expectEqualStrings(json, try loaded.toJson(arena.allocator()));
     try testing.expectEqual(2, loaded.games.items.len);
     const g = loaded.gameByCode(&game.code).?;
@@ -945,12 +988,56 @@ test "save and load" {
     _ = try loaded.login("geheim", &kept_password, t0);
     try testing.expectEqual(3, (try loaded.addAdmin("New")).admin.id);
 
-    try testing.expectError(error.InvalidSaveFile, loaded.loadJson("{"));
+    try testing.expectError(error.InvalidSaveFile, loaded.loadJson("{", t0));
     try testing.expectError(error.InvalidSaveFile, loaded.loadJson(
         \\{"games":[{"code":"1","title":"","drawn":false,"next_id":1,"players":[]}]}
-    ));
+    , t0));
     try testing.expectError(error.InvalidSaveFile, loaded.loadJson(
         \\{"games":[],"admins":[{"id":1,"name":"A","hash":"00"}],"next_admin_id":2}
-    ));
+    , t0));
     try testing.expectEqual(2, loaded.games.items.len);
+
+    // Files from before games were deleted automatically count as used now.
+    try loaded.loadJson(
+        \\{"games":[{"code":"123456","title":"","drawn":false,"next_id":1,"players":[]}]}
+    , t0 + 5);
+    try testing.expectEqual(t0 + 5, loaded.games.items[0].last_active);
+    try testing.expectEqual(1, loaded.games.items[0].round);
+}
+
+test "a new round keeps the players" {
+    var prng: std.Random.DefaultPrng = undefined;
+    var store = testStore(&prng);
+    defer store.deinit();
+    const game = try store.createGame("", super_admin, t0);
+    try addPlayers(&store, game, &.{ "A", "B", "C" });
+
+    try testing.expectError(error.NotDrawn, newRound(game));
+    try store.draw(game, 1);
+    _ = try reveal(game, game.player(1).?, t0);
+    try newRound(game);
+
+    try testing.expectEqual(2, game.round);
+    try testing.expect(!game.drawn);
+    try testing.expectEqual(3, game.players.items.len);
+    for (game.players.items) |p| try testing.expect(!p.murderer and !p.seen and p.seen_at == 0);
+
+    // Latecomers can join again, and everyone can look at the new role.
+    _ = try store.join(game, "D");
+    try store.draw(game, 2);
+    _ = try reveal(game, game.player(1).?, t0 + 100);
+}
+
+test "unused games are deleted" {
+    var prng: std.Random.DefaultPrng = undefined;
+    var store = testStore(&prng);
+    defer store.deinit();
+    const old = try store.createGame("old", super_admin, t0);
+    _ = try store.join(old, "Anna");
+    _ = try store.createGame("new", super_admin, t0 + 1);
+
+    try testing.expect(!store.deleteUnusedGames(t0 + keep_seconds - 1));
+    try testing.expect(store.deleteUnusedGames(t0 + keep_seconds));
+    try testing.expectEqual(1, store.games.items.len);
+    try testing.expectEqualStrings("new", store.games.items[0].title);
 }

@@ -9,7 +9,10 @@ Draws the murderers for the camp murder game, fairly and in secret.
 4. Every player can look at their role once, for 30 seconds, on the device they joined with.
    After that it is gone, so nobody can prove they are innocent.
 
-The game master sees who the murderers are and hands out the coin.
+The game master sees who the murderers are and hands out the coin. When a murderer is caught,
+"New round" keeps everyone in the game, opens it for latecomers and allows a new draw.
+
+Games are deleted, with all names, 12 days after anyone last used them.
 
 People without a phone are added by the game master and get a printed card with a personal
 code. After the draw they enter it on any phone ("No phone of your own?") to see their role
