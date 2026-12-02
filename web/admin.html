@@ -98,6 +98,19 @@
         <p class="empty" id="no-players" data-i18n="no_players"></p>
         <ul class="list" id="players"></ul>
 
+        <div class="row actions" id="joining-row" hidden>
+          <span class="name" id="joining-state"></span>
+          <button class="secondary" id="toggle-joining" type="button"></button>
+          <button class="link-btn" id="remove-mode" type="button" data-i18n="remove_mode"></button>
+        </div>
+
+        <div class="actions" id="remove-box" hidden>
+          <div class="row">
+            <button class="secondary danger" id="remove-selected" type="button"></button>
+            <button class="link-btn" id="remove-cancel" type="button" data-i18n="cancel"></button>
+          </div>
+        </div>
+
         <form class="draw actions" id="add-form" hidden>
           <label><span data-i18n="add_without_phone"></span>
             <input type="text" id="add-name" maxlength="40" autocomplete="off" required>
@@ -113,15 +126,13 @@
             </label>
             <button class="primary" type="submit" data-i18n="draw"></button>
           </form>
-          <p><button class="link-btn" id="pick-mode" type="button" data-i18n="pick_mode"></button></p>
+          <p class="muted" id="fixed-info" hidden></p>
+          <p>
+            <button class="link-btn" id="pick-mode" type="button" data-i18n="pick_mode"></button>
+            <button class="link-btn" id="pick-cancel" type="button" data-i18n="pick_cancel" hidden></button>
+          </p>
         </div>
-
-        <div class="actions" id="pick-box" hidden>
-          <div class="row">
-            <button class="primary" id="pick" type="button" data-i18n="pick"></button>
-            <button class="link-btn" id="pick-cancel" type="button" data-i18n="pick_cancel"></button>
-          </div>
-        </div>
+        <p class="muted actions" id="draw-note" data-i18n="draw_owner_only" hidden></p>
 
         <div class="actions" id="drawn-box" hidden>
           <p class="note" data-i18n="drawn_admin"></p>
@@ -140,7 +151,7 @@
         <ul class="list" id="access"></ul>
       </section>
 
-      <p><button class="secondary danger" id="delete" type="button" data-i18n="delete"></button></p>
+      <p id="delete-row"><button class="secondary danger" id="delete" type="button" data-i18n="delete"></button></p>
     </div>
   </main>
 

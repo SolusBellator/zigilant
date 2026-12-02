@@ -5,7 +5,8 @@ Draws the murderers for the camp murder game, fairly and in secret.
 1. The game master logs in at `/admin`, creates a game and gets a six-digit room code.
    The join page with the code and a QR code can be shown to everyone, e.g. on a projector.
 2. Players open the site on their phone (or scan the QR code), enter the code and their name.
-3. The game master draws the murderers (or picks them by hand) once everyone is in.
+3. The game master draws the murderers once everyone is in. Some or all of them can be chosen by
+   hand; the rest is drawn among the others.
 4. Every player can look at their role once, for 30 seconds, on the device they joined with.
    After that it is gone, so nobody can prove they are innocent.
 
@@ -18,9 +19,14 @@ People without a phone are added by the game master and get a printed card with 
 code. After the draw they enter it on any phone ("No phone of your own?") to see their role
 once; nothing is stored on that phone.
 
-The main admin logs in with `ZIGILANT_PASSWORD`, sees all games and can add more game masters,
-each with a generated password. They see only the games they created and the ones the main admin
-gave them access to, and they can't manage game masters. Removing one logs them out at once.
+The super admin logs in with `ZIGILANT_SUPER_ADMIN_PASSWORD`, may do everything in every game
+and adds or removes game masters, who get a generated password each. Every game master may do
+everything in the games they create, and invite other game masters to help: those can add and
+remove people, open or close joining and see the murderers, but not draw, start a new round,
+delete the game or invite anyone. Removing a game master logs them out at once; their games go
+to the super admin.
+
+Once everyone is in, joining can be closed, so nobody can add names until the draw.
 
 ## Running it
 
@@ -36,12 +42,12 @@ must not be reachable from outside; the compose file only opens it on `127.0.0.1
 
 Settings (environment variables, e.g. in `.env`):
 
-| Variable            | Default           | Meaning                                   |
-| ------------------- | ----------------- | ----------------------------------------- |
-| `ZIGILANT_PASSWORD` | required          | the main admin password                   |
-| `ZIGILANT_PORT`     | `8080`            | port to listen on                         |
-| `ZIGILANT_DATA`     | `data/games.json` | where games are saved (`/data` in Docker) |
-| `ZIGILANT_WEB`      | `web`             | folder with the web pages                 |
+| Variable                        | Default           | Meaning                                   |
+| ------------------------------- | ----------------- | ----------------------------------------- |
+| `ZIGILANT_SUPER_ADMIN_PASSWORD` | required          | the super admin's password                |
+| `ZIGILANT_PORT`                 | `8080`            | port to listen on                         |
+| `ZIGILANT_DATA`                 | `data/games.json` | where games are saved (`/data` in Docker) |
+| `ZIGILANT_WEB`                  | `web`             | folder with the web pages                 |
 
 Games are saved after every change, so a restart loses nothing.
 
@@ -50,7 +56,7 @@ Games are saved after every change, so a restart loses nothing.
 Needs Zig 0.18 (see `minimum_zig_version` in [build.zig.zon](build.zig.zon)).
 
 ```sh
-ZIGILANT_PASSWORD=test zig build run    # http://localhost:8080
+ZIGILANT_SUPER_ADMIN_PASSWORD=test zig build run    # http://localhost:8080
 zig build test
 ```
 

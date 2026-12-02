@@ -13,10 +13,10 @@ const usage =
     \\
     \\Serves the murder game draw over HTTP. Settings come from the environment:
     \\
-    \\  ZIGILANT_PORT      port to listen on (default 8080)
-    \\  ZIGILANT_DATA      where games are saved (default data/games.json)
-    \\  ZIGILANT_WEB       folder with the web pages (default web)
-    \\  ZIGILANT_PASSWORD  the admin password (required)
+    \\  ZIGILANT_SUPER_ADMIN_PASSWORD  the super admin's password (required)
+    \\  ZIGILANT_PORT                  port to listen on (default 8080)
+    \\  ZIGILANT_DATA                  where games are saved (default data/games.json)
+    \\  ZIGILANT_WEB                   folder with the web pages (default web)
     \\
 ;
 
@@ -331,8 +331,12 @@ pub fn main(init: std.process.Init) !void {
         log.err("ZIGILANT_PORT is not a port number: {s}", .{port_text});
         std.process.exit(1);
     };
-    const password = env(init, "ZIGILANT_PASSWORD") orelse {
-        log.err("ZIGILANT_PASSWORD is not set; without it nobody could run a game", .{});
+    const password = env(init, "ZIGILANT_SUPER_ADMIN_PASSWORD") orelse {
+        if (env(init, "ZIGILANT_PASSWORD") != null) {
+            log.err("ZIGILANT_PASSWORD is now called ZIGILANT_SUPER_ADMIN_PASSWORD; please rename it", .{});
+        } else {
+            log.err("ZIGILANT_SUPER_ADMIN_PASSWORD is not set; without it nobody could run a game", .{});
+        }
         std.process.exit(1);
     };
     const data_path = env(init, "ZIGILANT_DATA") orelse "data/games.json";

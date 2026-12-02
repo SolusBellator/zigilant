@@ -48,8 +48,8 @@ const Route = enum {
     game,
     add,
     remove,
+    joining,
     draw,
-    pick,
     round,
     delete,
     access,
@@ -64,8 +64,11 @@ const Route = enum {
     leave,
 };
 
-/// Who may use a route.
-const Access = enum { anyone, admin, super_admin, player };
+/// Who may use a route:
+/// - `admin`: any logged-in game master; for a game, one invited to it.
+/// - `owner`: whoever created the game, or the super admin.
+/// - `super_admin`: managing game masters.
+const Access = enum { anyone, admin, owner, super_admin, player };
 
 const routes = std.StaticStringMap(struct { Route, Access }).initComptime(.{
     .{ "GET /api/config", .{ .config, .anyone } },
@@ -79,12 +82,13 @@ const routes = std.StaticStringMap(struct { Route, Access }).initComptime(.{
     .{ "GET /api/game", .{ .game, .admin } },
     .{ "POST /api/game/add", .{ .add, .admin } },
     .{ "POST /api/game/remove", .{ .remove, .admin } },
-    .{ "POST /api/game/draw", .{ .draw, .admin } },
-    .{ "POST /api/game/pick", .{ .pick, .admin } },
-    .{ "POST /api/game/round", .{ .round, .admin } },
-    .{ "POST /api/game/delete", .{ .delete, .admin } },
-    .{ "POST /api/game/access", .{ .access, .super_admin } },
-    .{ "GET /api/admins", .{ .admins, .super_admin } },
+    .{ "POST /api/game/joining", .{ .joining, .admin } },
+    .{ "POST /api/game/draw", .{ .draw, .owner } },
+    .{ "POST /api/game/round", .{ .round, .owner } },
+    .{ "POST /api/game/delete", .{ .delete, .owner } },
+    .{ "POST /api/game/access", .{ .access, .owner } },
+    // Names only, so owners can invite others to their games.
+    .{ "GET /api/admins", .{ .admins, .admin } },
     .{ "POST /api/admins", .{ .add_admin, .super_admin } },
     .{ "POST /api/admins/remove", .{ .remove_admin, .super_admin } },
     .{ "POST /api/join", .{ .join, .anyone } },
@@ -113,7 +117,7 @@ fn dispatch(ctx: *Context) Allocator.Error!Response {
 
     switch (access) {
         .anyone => {},
-        .admin, .super_admin => {
+        .admin, .owner, .super_admin => {
             const session = store.sessionByToken(token, req.now) orelse return fail(arena, .unauthorized, "not_logged_in");
             if (access == .super_admin and session.admin != Store.super_admin) return fail(arena, .forbidden, "not_super_admin");
             ctx.session = session;
@@ -133,19 +137,20 @@ fn dispatch(ctx: *Context) Allocator.Error!Response {
         .session => ctx.sessionInfo(),
         .games => ctx.listGames(),
         .create => ctx.createGame(),
-        .game, .add, .remove, .draw, .pick, .round, .delete, .access => {
+        .game, .add, .remove, .joining, .draw, .round, .delete, .access => {
             const code = try ctx.gameCode() orelse return badRequest(arena);
             const game = store.gameByCode(code) orelse return fail(arena, .not_found, "no_such_game");
             // Games without access look like games that don't exist.
             if (!game.allows(ctx.session.admin)) return fail(arena, .not_found, "no_such_game");
+            if (access == .owner and !game.ownedBy(ctx.session.admin)) return fail(arena, .forbidden, "not_owner");
             if (route == .delete) return ctx.deleteGame(game);
             ctx.touch(game);
             return switch (route) {
                 .game => ctx.gameState(game),
                 .add => ctx.addWithoutPhone(game),
-                .remove => ctx.removePlayer(game),
+                .remove => ctx.removePlayers(game),
+                .joining => ctx.setJoining(game),
                 .draw => ctx.draw(game),
-                .pick => ctx.pick(game),
                 .round => ctx.newRound(game),
                 .access => ctx.setAccess(game),
                 else => unreachable,
@@ -203,6 +208,7 @@ const Context = struct {
             .title = game.title,
             .round = game.round,
             .players = game.players.items.len,
+            .closed = game.closed,
             .drawn = game.drawn,
         }, false);
     }
@@ -242,13 +248,26 @@ const Context = struct {
     }
 
     fn listGames(ctx: *Context) !Response {
-        const Entry = struct { code: []const u8, title: []const u8, round: u32, players: usize, drawn: bool, deleted_at: i64 };
+        const Entry = struct {
+            code: []const u8,
+            title: []const u8,
+            /// Created by another game master; null for the super admin.
+            owner: ?[]const u8,
+            own: bool,
+            round: u32,
+            players: usize,
+            drawn: bool,
+            deleted_at: i64,
+        };
+        const viewer = ctx.session.admin;
         var games: std.ArrayList(Entry) = .empty;
         for (ctx.store.games.items) |g| {
-            if (!g.allows(ctx.session.admin)) continue;
+            if (!g.allows(viewer)) continue;
             try games.append(ctx.arena, .{
                 .code = &g.code,
                 .title = g.title,
+                .owner = ctx.store.adminName(g.owner),
+                .own = g.ownedBy(viewer),
                 .round = g.round,
                 .players = g.players.items.len,
                 .drawn = g.drawn,
@@ -265,6 +284,9 @@ const Context = struct {
     }
 
     fn gameState(ctx: *Context, game: *Store.Game) !Response {
+        // Owners may do everything, including inviting others; invited game
+        // masters help with joining.
+        const own = game.ownedBy(ctx.session.admin);
         const Entry = struct { id: u32, name: []const u8, personal: ?[]const u8, murderer: bool, seen: bool };
         const players = try ctx.arena.alloc(Entry, game.players.items.len);
         for (players, game.players.items) |*e, *p| {
@@ -276,16 +298,17 @@ const Context = struct {
                 .seen = p.seen,
             };
         }
-        const is_super = ctx.session.admin == Store.super_admin;
         return ok(ctx.arena, .{
             .code = &game.code,
             .title = game.title,
             .round = game.round,
+            .closed = game.closed,
             .drawn = game.drawn,
             .deleted_at = game.deletedAt(),
             .players = players,
-            // Only the super admin manages who else may run the game.
-            .access = if (is_super) game.access.items else null,
+            .own = own,
+            .owner = game.owner,
+            .access = if (own) game.access.items else null,
         }, false);
     }
 
@@ -301,21 +324,22 @@ const Context = struct {
         return ctx.changed(game);
     }
 
-    fn removePlayer(ctx: *Context, game: *Store.Game) !Response {
-        const body = ctx.parse(struct { id: u32 }) orelse return badRequest(ctx.arena);
-        ctx.store.removePlayer(game, body.id) catch |e| return storeError(ctx.arena, e);
-        return ctx.changed(game);
-    }
-
-    fn draw(ctx: *Context, game: *Store.Game) !Response {
-        const body = ctx.parse(struct { count: u32 }) orelse return badRequest(ctx.arena);
-        ctx.store.draw(game, body.count) catch |e| return storeError(ctx.arena, e);
-        return ctx.changed(game);
-    }
-
-    fn pick(ctx: *Context, game: *Store.Game) !Response {
+    fn removePlayers(ctx: *Context, game: *Store.Game) !Response {
         const body = ctx.parse(struct { ids: []const u32 }) orelse return badRequest(ctx.arena);
-        ctx.store.pick(game, body.ids) catch |e| return storeError(ctx.arena, e);
+        ctx.store.removePlayers(game, body.ids) catch |e| return storeError(ctx.arena, e);
+        return ctx.changed(game);
+    }
+
+    fn setJoining(ctx: *Context, game: *Store.Game) !Response {
+        const body = ctx.parse(struct { open: bool }) orelse return badRequest(ctx.arena);
+        Store.setJoining(game, body.open) catch |e| return storeError(ctx.arena, e);
+        return ctx.changed(game);
+    }
+
+    /// `ids`: players chosen by hand; the rest of `count` is drawn.
+    fn draw(ctx: *Context, game: *Store.Game) !Response {
+        const body = ctx.parse(struct { count: u32, ids: []const u32 = &.{} }) orelse return badRequest(ctx.arena);
+        ctx.store.draw(game, body.count, body.ids) catch |e| return storeError(ctx.arena, e);
         return ctx.changed(game);
     }
 
@@ -481,6 +505,7 @@ fn storeError(arena: Allocator, err: Store.Error) Allocator.Error!Response {
         error.NoSuchPlayer => .{ .not_found, "no_such_player" },
         error.TooManyAdmins => .{ .conflict, "too_many_admins" },
         error.NoSuchAdmin => .{ .not_found, "no_such_admin" },
+        error.JoiningClosed => .{ .conflict, "joining_closed" },
     };
     return fail(arena, status, code);
 }
@@ -614,7 +639,7 @@ test "players only learn their own role" {
     const code = try t.createGame(admin, "");
     const anna = try t.join(code, "Anna");
     _ = try t.join(code, "Ben");
-    _ = try t.call(.POST, "/api/game/pick", admin, try t.print("{{\"code\":\"{s}\",\"ids\":[2]}}", .{code}));
+    _ = try t.call(.POST, "/api/game/draw", admin, try t.print("{{\"code\":\"{s}\",\"count\":1,\"ids\":[2]}}", .{code}));
 
     const me = try t.call(.GET, "/api/me", anna, "");
     try testing.expect(std.mem.find(u8, me.body, "murderer") == null);
@@ -665,9 +690,8 @@ test "only the super admin manages admins" {
     const lena = try t.login(try t.field(added, "password"));
     try testing.expectEqualStrings("{\"super\":false,\"name\":\"Lena\"}", (try t.call(.GET, "/api/session", lena, "")).body);
 
-    // Lena runs games but can't touch admins.
-    _ = try t.createGame(lena, "Lenas Spiel");
-    try testing.expectEqual(Status.forbidden, (try t.call(.GET, "/api/admins", lena, "")).status);
+    // Lena can see the names of game masters, but not add or remove any.
+    try testing.expectEqualStrings("[{\"id\":1,\"name\":\"Lena\"}]", (try t.call(.GET, "/api/admins", lena, "")).body);
     try testing.expectEqual(Status.forbidden, (try t.call(.POST, "/api/admins", lena, "{\"name\":\"Max\"}")).status);
     try testing.expectEqual(Status.forbidden, (try t.call(.POST, "/api/admins/remove", lena, "{\"id\":1}")).status);
 
@@ -689,22 +713,18 @@ test "game masters only see the games they were given" {
     const lena = try t.login(try t.field(added, "password"));
     const y = try t.createGame(super, "Y");
     const z = try t.createGame(super, "Z");
-    const own = try t.createGame(lena, "Lenas Spiel");
 
     const game_y = try t.print("/api/game?code={s}", .{y});
     const game_z = try t.print("/api/game?code={s}", .{z});
-    const draw_z = try t.print("{{\"code\":\"{s}\",\"count\":1}}", .{z});
+    const add_z = try t.print("{{\"code\":\"{s}\",\"name\":\"X\"}}", .{z});
 
     // Without access, a game looks like it doesn't exist.
     try testing.expectEqual(Status.not_found, (try t.call(.GET, game_y, lena, "")).status);
-    try testing.expectEqual(Status.not_found, (try t.call(.POST, "/api/game/draw", lena, draw_z)).status);
-    try testing.expectEqualStrings(
-        try t.print("[{{\"code\":\"{s}\",\"title\":\"Lenas Spiel\",\"round\":1,\"players\":0,\"drawn\":false,\"deleted_at\":{d}}}]", .{ own, @divFloor(t.now, 86400) * 86400 + Store.keep_seconds }),
-        (try t.call(.GET, "/api/games", lena, "")).body,
-    );
+    try testing.expectEqual(Status.not_found, (try t.call(.POST, "/api/game/add", lena, add_z)).status);
+    try testing.expectEqualStrings("[]", (try t.call(.GET, "/api/games", lena, "")).body);
 
     const grant = try t.print("{{\"code\":\"{s}\",\"admin\":1,\"allowed\":true}}", .{y});
-    try testing.expectEqual(Status.forbidden, (try t.call(.POST, "/api/game/access", lena, grant)).status);
+    try testing.expectEqual(Status.not_found, (try t.call(.POST, "/api/game/access", lena, grant)).status);
     const granted = try t.call(.POST, "/api/game/access", super, grant);
     try testing.expectEqual(Status.ok, granted.status);
     try testing.expect(granted.changed);
@@ -714,13 +734,86 @@ test "game masters only see the games they were given" {
     try testing.expectEqual(Status.ok, seen_by_lena.status);
     try testing.expect(std.mem.find(u8, seen_by_lena.body, "\"access\":null") != null);
     try testing.expectEqual(Status.not_found, (try t.call(.GET, game_z, lena, "")).status);
-    try testing.expectEqual(3, std.mem.count(u8, (try t.call(.GET, "/api/games", super, "")).body, "\"code\""));
+    try testing.expectEqual(1, std.mem.count(u8, (try t.call(.GET, "/api/games", lena, "")).body, "\"code\""));
+    try testing.expectEqual(2, std.mem.count(u8, (try t.call(.GET, "/api/games", super, "")).body, "\"code\""));
 
     const revoke = try t.print("{{\"code\":\"{s}\",\"admin\":1,\"allowed\":false}}", .{y});
     _ = try t.call(.POST, "/api/game/access", super, revoke);
     try testing.expectEqual(Status.not_found, (try t.call(.GET, game_y, lena, "")).status);
     const unknown = try t.print("{{\"code\":\"{s}\",\"admin\":7,\"allowed\":true}}", .{y});
     try testing.expectEqual(Status.not_found, (try t.call(.POST, "/api/game/access", super, unknown)).status);
+}
+
+/// Runs every game action as `token` and expects `ok` for the ones invited
+/// game masters may use, and `others` for the rest.
+fn expectActions(t: *TestApi, token: []const u8, code: []const u8, others: Status) !void {
+    // Fresh players for each run, so removing and drawing always work.
+    _ = try t.join(code, try t.print("P{d}", .{t.now}));
+    _ = try t.join(code, try t.print("Q{d}", .{t.now}));
+    const game = try std.json.parseFromSliceLeaky(std.json.Value, t.arena.allocator(), (try t.call(.GET, try t.print("/api/game?code={s}", .{code}), token, "")).body, .{});
+    const players = game.object.get("players").?.array.items;
+    const last_id = players[players.len - 1].object.get("id").?.integer;
+    t.now += 1;
+
+    const Case = struct { path: []const u8, body: []const u8, invited: bool };
+    const cases = [_]Case{
+        .{ .path = "/api/game/add", .body = try t.print("\"name\":\"X{d}\"", .{t.now}), .invited = true },
+        .{ .path = "/api/game/remove", .body = try t.print("\"ids\":[{d}]", .{last_id}), .invited = true },
+        .{ .path = "/api/game/joining", .body = "\"open\":false", .invited = true },
+        .{ .path = "/api/game/joining", .body = "\"open\":true", .invited = true },
+        .{ .path = "/api/game/access", .body = "\"admin\":2,\"allowed\":true", .invited = false },
+        .{ .path = "/api/game/draw", .body = "\"count\":1,\"ids\":[]", .invited = false },
+        .{ .path = "/api/game/round", .body = "", .invited = false },
+    };
+    for (cases) |case| {
+        const comma = if (case.body.len > 0) "," else "";
+        const body = try t.print("{{\"code\":\"{s}\"{s}{s}}}", .{ code, comma, case.body });
+        const expected: Status = if (case.invited) .ok else others;
+        try testing.expectEqual(expected, (try t.call(.POST, case.path, token, body)).status);
+    }
+}
+
+test "what game masters and the super admin may do" {
+    var t: TestApi = undefined;
+    t.init();
+    defer t.deinit();
+
+    const super = try t.login("geheim");
+    const lena = try t.login(try t.field(try t.call(.POST, "/api/admins", super, "{\"name\":\"Lena\"}"), "password"));
+    _ = try t.call(.POST, "/api/admins", super, "{\"name\":\"Max\"}");
+
+    // Invited to someone else's game: helping with joining only.
+    const camp = try t.createGame(super, "Camp");
+    _ = try t.call(.POST, "/api/game/access", super, try t.print("{{\"code\":\"{s}\",\"admin\":1,\"allowed\":true}}", .{camp}));
+    try expectActions(&t, lena, camp, .forbidden);
+    try testing.expectEqual(Status.forbidden, (try t.call(.POST, "/api/game/delete", lena, try t.print("{{\"code\":\"{s}\"}}", .{camp}))).status);
+
+    // In her own game, Lena may do everything, and so may the super admin.
+    const own = try t.createGame(lena, "Lenas Spiel");
+    try expectActions(&t, lena, own, .ok);
+    try expectActions(&t, super, own, .ok);
+    try expectActions(&t, super, camp, .ok);
+
+    // Game masters see the murderers, to hand out the coin.
+    _ = try t.call(.POST, "/api/game/draw", super, try t.print("{{\"code\":\"{s}\",\"count\":1}}", .{camp}));
+    const game_path = try t.print("/api/game?code={s}", .{camp});
+    try testing.expect(std.mem.find(u8, (try t.call(.GET, game_path, lena, "")).body, "\"murderer\":true") != null);
+
+    try testing.expectEqual(Status.ok, (try t.call(.POST, "/api/game/delete", lena, try t.print("{{\"code\":\"{s}\"}}", .{own}))).status);
+}
+
+test "closed joining" {
+    var t: TestApi = undefined;
+    t.init();
+    defer t.deinit();
+
+    const admin = try t.login("geheim");
+    const code = try t.createGame(admin, "Camp");
+    _ = try t.call(.POST, "/api/game/joining", admin, try t.print("{{\"code\":\"{s}\",\"open\":false}}", .{code}));
+    const late = try t.call(.POST, "/api/join", null, try t.print("{{\"code\":\"{s}\",\"name\":\"Late\"}}", .{code}));
+    try testing.expectEqual(Status.conflict, late.status);
+    try testing.expectEqualStrings("{\"error\":\"joining_closed\"}", late.body);
+    try testing.expect(std.mem.find(u8, (try t.call(.GET, try t.print("/api/public?code={s}", .{code}), null, "")).body, "\"closed\":true") != null);
 }
 
 test "a player without a phone" {
@@ -839,7 +932,7 @@ test "the public view shows no names" {
 
     const public = try t.call(.GET, try t.print("/api/public?code={s}", .{code}), null, "");
     try testing.expectEqualStrings(
-        try t.print("{{\"code\":\"{s}\",\"title\":\"Camp\",\"round\":1,\"players\":1,\"drawn\":false}}", .{code}),
+        try t.print("{{\"code\":\"{s}\",\"title\":\"Camp\",\"round\":1,\"players\":1,\"closed\":false,\"drawn\":false}}", .{code}),
         public.body,
     );
     try testing.expectEqual(Status.not_found, (try t.call(.GET, "/api/public?code=000000", null, "")).status);

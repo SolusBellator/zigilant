@@ -22,7 +22,7 @@ let code = null; // the open game
 let game = null;
 let poller = null;
 let etag = null; // of the last answer, to wait for the next change
-let picking = false;
+let mode = null; // "pick" or "remove" while players are being selected
 let showMurderers = false;
 const selected = new Set();
 
@@ -64,6 +64,9 @@ function renderGames() {
   $("games").hidden = games.length === 0;
   $("games").replaceChildren(...games.map((g) => h("li", null,
     h("a", { class: "name", href: "#" + g.code }, g.title || formatCode(g.code)),
+    // Whose game it is, unless it's mine.
+    g.owner && g.owner !== account.name ? h("span", { class: "seen" }, t().by(g.owner)) : null,
+    !g.own ? h("span", { class: "seen" }, t().invited_tag) : null,
     h("span", { class: "seen" }, formatCode(g.code)),
     h("span", { class: "seen" }, g.drawn ? t().drawn_tag : t().players(g.players)),
     h("span", { class: "seen" }, t().deleted_on(formatDate(g.deleted_at))),
@@ -98,9 +101,9 @@ function renderGame() {
 
   $("players").replaceChildren(...players.map((p) => {
     const item = h("li", null);
-    if (!game.drawn && picking) {
+    if (!game.drawn && mode) {
       const box = h("input", { type: "checkbox", "aria-label": p.name, checked: selected.has(p.id) });
-      box.onchange = () => { if (box.checked) selected.add(p.id); else selected.delete(p.id); updatePick(); };
+      box.onchange = () => { if (box.checked) selected.add(p.id); else selected.delete(p.id); updateSelection(); };
       item.append(box);
     }
     item.append(h("span", { class: "name" }, p.name));
@@ -108,7 +111,7 @@ function renderGame() {
     if (game.drawn) {
       if (showMurderers && p.murderer) item.append(h("span", { class: "tag" }, t().murderer_tag));
       if (p.seen) item.append(h("span", { class: "seen" }, "✓ " + t().seen));
-    } else {
+    } else if (!mode) {
       item.append(h("button", {
         class: "remove", type: "button", title: t().remove, "aria-label": t().remove + ": " + p.name,
         onclick: () => removePlayer(p),
@@ -117,34 +120,61 @@ function renderGame() {
     return item;
   }));
 
-  $("access-panel").hidden = !account.super;
-  if (account.super) {
-    $("no-access").hidden = admins.length > 0;
-    $("access").hidden = admins.length === 0;
-    $("access").replaceChildren(...admins.map((a) => {
+  // Inviting others is up to whoever owns the game (or the super admin).
+  $("access-panel").hidden = !game.own;
+  if (game.own) {
+    const others = admins.filter((a) => a.id !== game.owner);
+    $("no-access").hidden = others.length > 0;
+    $("access").hidden = others.length === 0;
+    $("access").replaceChildren(...others.map((a) => {
       const box = h("input", { type: "checkbox", "aria-label": a.name, checked: game.access.includes(a.id) });
       box.onchange = () => change("/api/game/access", { admin: a.id, allowed: box.checked });
       return h("li", null, h("label", { class: "check-row" }, box, h("span", { class: "name" }, a.name)));
     }));
   }
 
-  $("add-form").hidden = game.drawn || picking;
+  // Joining and the player list: for every game master with access.
+  const open = !game.drawn && !mode;
+  $("joining-row").hidden = !open;
+  $("joining-state").textContent = game.closed ? t().joining_closed_state : t().joining_open_state;
+  $("toggle-joining").textContent = game.closed ? t().open_joining : t().close_joining;
+  $("remove-mode").hidden = players.length === 0;
+  $("add-form").hidden = !open;
   $("print-row").hidden = !players.some((p) => p.personal);
+  $("remove-box").hidden = game.drawn || mode !== "remove";
 
-  $("draw-box").hidden = game.drawn || picking;
-  $("pick-box").hidden = game.drawn || !picking;
+  // Drawing, new rounds and deleting: the super admin only.
+  const drawing = !game.drawn && mode !== "remove";
+  $("draw-box").hidden = !drawing || !game.own;
+  $("draw-note").hidden = !drawing || game.own;
+  $("pick-mode").hidden = mode === "pick";
+  $("pick-cancel").hidden = mode !== "pick";
+  $("fixed-info").hidden = mode !== "pick";
   $("drawn-box").hidden = !game.drawn;
+  $("new-round").hidden = !game.own;
+  $("delete-row").hidden = !game.own;
   $("count").max = Math.max(1, players.length - 1);
   if (game.drawn) {
     const seen = players.filter((p) => p.seen).length;
     $("seen-count").textContent = t().seen_count(seen, players.length);
     $("toggle-murderers").textContent = showMurderers ? t().hide_murderers : t().show_murderers;
   }
-  updatePick();
+  updateSelection();
 }
 
-function updatePick() {
-  $("pick").disabled = selected.size === 0 || selected.size >= game.players.length;
+function updateSelection() {
+  // Everyone chosen is a murderer, so the count can't be lower.
+  $("count").min = Math.max(1, selected.size);
+  if (Number($("count").value) < selected.size) $("count").value = selected.size;
+  $("fixed-info").textContent = t().fixed_info(selected.size, Number($("count").value));
+  $("remove-selected").disabled = selected.size === 0;
+  $("remove-selected").textContent = t().remove_selected(selected.size);
+}
+
+function setMode(next) {
+  mode = next;
+  selected.clear();
+  render();
 }
 
 /** wait: hold the request until something changes (see waitFor). */
@@ -163,7 +193,8 @@ async function refresh(wait = true) {
   etag = res.etag;
   if (code == null) games = res.data; else game = res.data;
 
-  if (account.super) {
+  // For managing game masters, and for inviting them to an own game.
+  if (account.super || (code != null && game.own)) {
     const list = await call("GET", "/api/admins");
     if (list.ok) admins = list.data;
   }
@@ -193,7 +224,7 @@ function route() {
   if (next !== code) {
     code = next;
     game = null;
-    picking = false;
+    mode = null;
     showMurderers = false;
     selected.clear();
   }
@@ -232,7 +263,7 @@ function logout(tellServer) {
 }
 
 function removePlayer(p) {
-  if (confirm(t().remove_confirm(p.name))) change("/api/game/remove", { id: p.id });
+  if (confirm(t().remove_confirm(p.name))) change("/api/game/remove", { ids: [p.id] });
 }
 
 async function removeAdmin(a) {
@@ -308,24 +339,35 @@ $("print").onclick = () => {
   window.print();
 };
 
-$("draw-form").onsubmit = (e) => {
+$("draw-form").onsubmit = async (e) => {
   e.preventDefault();
   const count = Number($("count").value);
-  if (confirm(t().draw_confirm(count))) change("/api/game/draw", { count });
+  const ids = mode === "pick" ? [...selected] : [];
+  if (!confirm(t().draw_confirm(count, ids.length))) return;
+  await change("/api/game/draw", { count, ids });
+  if (game.drawn) setMode(null);
 };
 
-$("pick-mode").onclick = () => { picking = true; render(); };
-$("pick-cancel").onclick = () => { picking = false; selected.clear(); render(); };
-$("pick").onclick = () => {
-  if (confirm(t().pick_confirm(selected.size))) change("/api/game/pick", { ids: [...selected] });
+$("count").oninput = updateSelection;
+$("pick-mode").onclick = () => setMode("pick");
+$("pick-cancel").onclick = () => setMode(null);
+
+$("remove-mode").onclick = () => setMode("remove");
+$("remove-cancel").onclick = () => setMode(null);
+$("remove-selected").onclick = async () => {
+  if (!confirm(t().remove_selected_confirm(selected.size))) return;
+  await change("/api/game/remove", { ids: [...selected] });
+  setMode(null);
 };
+
+$("toggle-joining").onclick = () => change("/api/game/joining", { open: game.closed });
 
 $("toggle-murderers").onclick = () => { showMurderers = !showMurderers; render(); };
 
 $("new-round").onclick = () => {
   if (!confirm(t().round_confirm)) return;
   showMurderers = false;
-  picking = false;
+  mode = null;
   selected.clear();
   change("/api/game/round", {});
 };

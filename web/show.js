@@ -5,9 +5,13 @@ let game = null;
 let etag = null;
 
 function render() {
-  $("join-info").hidden = !game || game.drawn;
-  $("drawn-info").hidden = !game || !game.drawn;
+  // Once joining is closed or the draw is done, the code is of no use.
+  const joinable = game && !game.drawn && !game.closed;
+  $("join-info").hidden = !game || !joinable;
+  $("drawn-info").hidden = !game || joinable;
   if (!game) return;
+  $("status-title").textContent = game.drawn ? t().drawn_title : t().joining_closed_title;
+  $("status-text").textContent = game.drawn ? t().show_drawn : t().show_closed;
   const name = game.title || t().show_title;
   const title = game.round > 1 ? name + " · " + t().round(game.round) : name;
   $("title").textContent = title;

@@ -71,11 +71,20 @@ pub const Game = struct {
     round: u32 = 1,
     /// Unix time; the game is deleted `keep_seconds` after this.
     last_active: i64,
+    /// Once everyone is in, so nobody can add names until the draw.
+    closed: bool = false,
     drawn: bool = false,
     next_id: u32 = 1,
     players: std.ArrayList(Player) = .empty,
-    /// The admins besides the super admin who may see and run the game.
+    /// Who created the game; they and the super admin may do everything.
+    owner: u32,
+    /// Further admins invited to help: everything but drawing, new rounds,
+    /// deleting the game and inviting others.
     access: std.ArrayList(u32) = .empty,
+
+    pub fn ownedBy(game: *const Game, admin: u32) bool {
+        return admin == super_admin or admin == game.owner;
+    }
 
     /// Rounded down to the day, so it doesn't change with every request
     /// (pages wait until what they show is out of date).
@@ -85,7 +94,7 @@ pub const Game = struct {
     }
 
     pub fn allows(game: *const Game, admin: u32) bool {
-        return admin == super_admin or std.mem.findScalar(u32, game.access.items, admin) != null;
+        return game.ownedBy(admin) or std.mem.findScalar(u32, game.access.items, admin) != null;
     }
 
     pub fn player(game: *Game, id: u32) ?*Player {
@@ -109,6 +118,7 @@ pub const Error = Allocator.Error || error{
     NoSuchPlayer,
     TooManyAdmins,
     NoSuchAdmin,
+    JoiningClosed,
 };
 
 gpa: Allocator,
@@ -148,8 +158,7 @@ fn freeGame(store: *Store, game: *Game) void {
     store.gpa.destroy(game);
 }
 
-/// The admin who creates a game may run it.
-pub fn createGame(store: *Store, title: []const u8, creator: u32, now: i64) Error!*Game {
+pub fn createGame(store: *Store, title: []const u8, owner: u32, now: i64) Error!*Game {
     if (store.games.items.len >= max_games) return error.TooManyGames;
     const clean = cleanText(title, max_title_len, true) orelse return error.TitleInvalid;
 
@@ -158,17 +167,16 @@ pub fn createGame(store: *Store, title: []const u8, creator: u32, now: i64) Erro
     game.* = .{
         .code = store.newCode(),
         .title = try store.gpa.dupe(u8, clean),
+        .owner = owner,
         .last_active = now,
     };
     errdefer store.gpa.free(game.title);
-    if (creator != super_admin) try game.access.append(store.gpa, creator);
-    errdefer game.access.deinit(store.gpa);
     try store.games.append(store.gpa, game);
     return game;
 }
 
 pub fn setAccess(store: *Store, game: *Game, admin: u32, allowed: bool) Error!void {
-    if (store.adminName(admin) == null) return error.NoSuchAdmin;
+    if (store.adminName(admin) == null or admin == game.owner) return error.NoSuchAdmin;
     const index = std.mem.findScalar(u32, game.access.items, admin);
     if (allowed and index == null) try game.access.append(store.gpa, admin);
     if (!allowed and index != null) _ = game.access.swapRemove(index.?);
@@ -210,7 +218,13 @@ pub fn newRound(game: *Game) Error!void {
         p.seen_at = 0;
     }
     game.drawn = false;
+    game.closed = false;
     game.round += 1;
+}
+
+pub fn setJoining(game: *Game, open: bool) Error!void {
+    if (game.drawn) return error.AlreadyDrawn;
+    game.closed = !open;
 }
 
 pub fn gameByCode(store: *Store, code: []const u8) ?*Game {
@@ -236,10 +250,12 @@ pub fn seatByToken(store: *Store, token: []const u8) ?Seat {
 }
 
 pub fn join(store: *Store, game: *Game, name: []const u8) Error!*Player {
+    if (game.closed) return error.JoiningClosed;
     return store.addPlayer(game, name, null);
 }
 
-/// For someone without a phone, added by the game master.
+/// For someone without a phone, added by the game master (also while
+/// joining is closed).
 pub fn addWithoutPhone(store: *Store, game: *Game, name: []const u8) Error!*Player {
     return store.addPlayer(game, name, store.newPersonalCode());
 }
@@ -311,42 +327,50 @@ pub fn removePlayer(store: *Store, game: *Game, id: u32) Error!void {
     return error.NoSuchPlayer;
 }
 
+/// All or none: if one of them doesn't exist, nobody is removed.
+pub fn removePlayers(store: *Store, game: *Game, ids: []const u32) Error!void {
+    if (game.drawn) return error.AlreadyDrawn;
+    for (ids) |id| {
+        if (game.player(id) == null) return error.NoSuchPlayer;
+    }
+    for (ids) |id| store.removePlayer(game, id) catch {};
+}
+
 /// There must be at least one murderer and at least one other player.
 fn checkCount(game: *const Game, count: usize) Error!void {
     if (count < 1 or count >= game.players.items.len) return error.BadCount;
 }
 
-pub fn draw(store: *Store, game: *Game, count: usize) Error!void {
+/// Makes `count` murderers: the players in `fixed` for sure, the rest drawn
+/// among the others. Players can't tell how they became murderers.
+pub fn draw(store: *Store, game: *Game, count: usize, fixed: []const u32) Error!void {
     if (game.drawn) return error.AlreadyDrawn;
     try checkCount(game, count);
+    if (fixed.len > count) return error.BadCount;
+    for (fixed, 0..) |id, i| {
+        if (game.player(id) == null) return error.NoSuchPlayer;
+        if (std.mem.findScalar(u32, fixed[0..i], id) != null) return error.BadCount;
+    }
 
     const players = game.players.items;
-    const order = try store.gpa.alloc(u32, players.len);
+    // The players not fixed, to draw the rest from.
+    const order = try store.gpa.alloc(u32, players.len - fixed.len);
     defer store.gpa.free(order);
-    for (order, 0..) |*o, i| o.* = @intCast(i);
-    // The first `count` steps of a Fisher-Yates shuffle.
-    for (0..count) |i| {
-        const j = i + store.random.uintLessThan(usize, players.len - i);
+    var n: usize = 0;
+    for (players, 0..) |p, i| {
+        if (std.mem.findScalar(u32, fixed, p.id) != null) continue;
+        order[n] = @intCast(i);
+        n += 1;
+    }
+    // The first steps of a Fisher-Yates shuffle.
+    const rest = count - fixed.len;
+    for (0..rest) |i| {
+        const j = i + store.random.uintLessThan(usize, order.len - i);
         std.mem.swap(u32, &order[i], &order[j]);
     }
 
-    for (players) |*p| p.murderer = false;
-    for (order[0..count]) |i| players[i].murderer = true;
-    game.drawn = true;
-}
-
-pub fn pick(store: *Store, game: *Game, ids: []const u32) Error!void {
-    _ = store;
-    if (game.drawn) return error.AlreadyDrawn;
-    try checkCount(game, ids.len);
-    for (ids, 0..) |id, i| {
-        if (game.player(id) == null) return error.NoSuchPlayer;
-        if (std.mem.findScalar(u32, ids[0..i], id) != null) return error.BadCount;
-    }
-
-    for (game.players.items) |*p| {
-        p.murderer = std.mem.findScalar(u32, ids, p.id) != null;
-    }
+    for (players) |*p| p.murderer = std.mem.findScalar(u32, fixed, p.id) != null;
+    for (order[0..rest]) |i| players[i].murderer = true;
     game.drawn = true;
 }
 
@@ -403,6 +427,7 @@ pub fn addAdmin(store: *Store, name: []const u8) Error!struct { admin: *Admin, p
 }
 
 /// Also ends the admin's sessions and takes away their access to games.
+/// Their own games go to the super admin.
 pub fn removeAdmin(store: *Store, id: u32) Error!void {
     for (store.admins.items, 0..) |a, i| {
         if (a.id != id) continue;
@@ -410,6 +435,7 @@ pub fn removeAdmin(store: *Store, id: u32) Error!void {
         _ = store.admins.orderedRemove(i);
         for (store.games.items) |game| {
             if (std.mem.findScalar(u32, game.access.items, id)) |k| _ = game.access.swapRemove(k);
+            if (game.owner == id) game.owner = super_admin;
         }
         var k: usize = 0;
         while (k < store.sessions.items.len) {
@@ -555,9 +581,11 @@ const SavedGame = struct {
     round: u32 = 1,
     /// Missing in files from before games were deleted automatically.
     last_active: ?i64 = null,
+    closed: bool = false,
     drawn: bool,
     next_id: u32,
     players: []const SavedPlayer,
+    owner: u32 = super_admin,
     access: []const u32 = &.{},
 };
 
@@ -594,9 +622,11 @@ pub fn toJson(store: *const Store, arena: Allocator) Allocator.Error![]u8 {
             .title = game.title,
             .round = game.round,
             .last_active = game.last_active,
+            .closed = game.closed,
             .drawn = game.drawn,
             .next_id = game.next_id,
             .players = players,
+            .owner = game.owner,
             .access = game.access.items,
         };
     }
@@ -637,6 +667,8 @@ pub fn loadJson(store: *Store, json: []const u8, now: i64) LoadError!void {
             },
             .round = s.round,
             .last_active = s.last_active orelse now,
+            .owner = s.owner,
+            .closed = s.closed,
             .drawn = s.drawn,
             .next_id = s.next_id,
         };
@@ -793,18 +825,26 @@ test "access to games" {
     const y = try store.createGame("Y", super_admin, t0);
     const z = try store.createGame("Z", lena, t0);
 
-    try testing.expect(y.allows(super_admin) and z.allows(super_admin));
+    // Lena owns Z; the super admin owns everything.
+    try testing.expect(z.ownedBy(lena) and z.ownedBy(super_admin) and !y.ownedBy(lena));
     try testing.expect(z.allows(lena) and !y.allows(lena));
 
+    // Max is invited to Y: allowed, but not an owner.
     try store.setAccess(y, max, true);
     try store.setAccess(y, max, true);
     try testing.expectEqual(1, y.access.items.len);
-    try testing.expect(y.allows(max) and !z.allows(max));
+    try testing.expect(y.allows(max) and !y.ownedBy(max) and !z.allows(max));
     try store.setAccess(y, max, false);
     try testing.expect(!y.allows(max));
     try testing.expectError(error.NoSuchAdmin, store.setAccess(y, 99, true));
+    try testing.expectError(error.NoSuchAdmin, store.setAccess(z, lena, true));
 
+    // Removing Lena hands her game to the super admin.
+    try store.setAccess(z, max, true);
     try store.removeAdmin(lena);
+    try testing.expectEqual(super_admin, z.owner);
+    try testing.expect(z.allows(max));
+    try store.removeAdmin(max);
     try testing.expectEqual(0, z.access.items.len);
 }
 
@@ -879,14 +919,14 @@ test "draw picks exactly count murderers" {
     const game = try store.createGame("", super_admin, t0);
     try addPlayers(&store, game, &.{ "A", "B", "C", "D", "E", "F" });
 
-    try testing.expectError(error.BadCount, store.draw(game, 0));
-    try testing.expectError(error.BadCount, store.draw(game, 6));
-    try store.draw(game, 2);
+    try testing.expectError(error.BadCount, store.draw(game, 0, &.{}));
+    try testing.expectError(error.BadCount, store.draw(game, 6, &.{}));
+    try store.draw(game, 2, &.{});
     var murderers: usize = 0;
     for (game.players.items) |p| murderers += @intFromBool(p.murderer);
     try testing.expectEqual(2, murderers);
 
-    try testing.expectError(error.AlreadyDrawn, store.draw(game, 2));
+    try testing.expectError(error.AlreadyDrawn, store.draw(game, 2, &.{}));
     try testing.expectError(error.AlreadyDrawn, store.join(game, "Late"));
     try testing.expectError(error.AlreadyDrawn, store.removePlayer(game, 1));
 }
@@ -901,27 +941,48 @@ test "draw gives everyone a fair chance" {
     for (0..rounds) |_| {
         const game = try store.createGame("", super_admin, t0);
         try addPlayers(&store, game, &.{ "A", "B", "C", "D", "E" });
-        try store.draw(game, 1);
+        try store.draw(game, 1, &.{});
         for (game.players.items, 0..) |p, i| hits[i] += @intFromBool(p.murderer);
         store.deleteGame(game);
     }
     for (hits) |h| try testing.expect(h > rounds / 5 * 8 / 10 and h < rounds / 5 * 12 / 10);
 }
 
-test "pick sets the chosen players" {
+test "chosen players are murderers for sure" {
     var prng: std.Random.DefaultPrng = undefined;
     var store = testStore(&prng);
     defer store.deinit();
     const game = try store.createGame("", super_admin, t0);
     try addPlayers(&store, game, &.{ "A", "B", "C" });
 
-    try testing.expectError(error.NoSuchPlayer, store.pick(game, &.{9}));
-    try testing.expectError(error.BadCount, store.pick(game, &.{ 2, 2 }));
-    try testing.expectError(error.BadCount, store.pick(game, &.{ 1, 2, 3 }));
-    try store.pick(game, &.{2});
+    try testing.expectError(error.NoSuchPlayer, store.draw(game, 1, &.{9}));
+    try testing.expectError(error.BadCount, store.draw(game, 2, &.{ 2, 2 }));
+    try testing.expectError(error.BadCount, store.draw(game, 1, &.{ 1, 2 }));
+    try testing.expectError(error.BadCount, store.draw(game, 3, &.{ 1, 2, 3 }));
+    try store.draw(game, 1, &.{2});
     try testing.expect(!game.player(1).?.murderer);
     try testing.expect(game.player(2).?.murderer);
+    try testing.expect(!game.player(3).?.murderer);
     try testing.expect(game.drawn);
+}
+
+test "the rest is drawn fairly among the others" {
+    var prng: std.Random.DefaultPrng = undefined;
+    var store = testStore(&prng);
+    defer store.deinit();
+
+    // A is chosen; one more of B to E is drawn.
+    var hits: [5]u32 = @splat(0);
+    const rounds = 4000;
+    for (0..rounds) |_| {
+        const game = try store.createGame("", super_admin, t0);
+        try addPlayers(&store, game, &.{ "A", "B", "C", "D", "E" });
+        try store.draw(game, 2, &.{1});
+        for (game.players.items, 0..) |p, i| hits[i] += @intFromBool(p.murderer);
+        store.deleteGame(game);
+    }
+    try testing.expectEqual(rounds, hits[0]);
+    for (hits[1..]) |h| try testing.expect(h > rounds / 4 * 8 / 10 and h < rounds / 4 * 12 / 10);
 }
 
 test "a role is shown only once" {
@@ -933,7 +994,7 @@ test "a role is shown only once" {
     const a = game.player(1).?;
 
     try testing.expectError(error.NotDrawn, reveal(game, a, t0));
-    try store.pick(game, &.{1});
+    try store.draw(game, 1, &.{1});
     try testing.expect(try reveal(game, a, t0));
     // Again within the window, e.g. after the browser reloaded the page.
     try testing.expect(try reveal(game, a, t0 + show_seconds - 1));
@@ -947,7 +1008,7 @@ test "hiding a role ends the window" {
     defer store.deinit();
     const game = try store.createGame("", super_admin, t0);
     try addPlayers(&store, game, &.{ "A", "B" });
-    try store.draw(game, 1);
+    try store.draw(game, 1, &.{});
     const a = game.player(1).?;
 
     _ = try reveal(game, a, t0);
@@ -977,7 +1038,7 @@ test "save and load" {
     try addPlayers(&store, game, &.{ "Anna", "Ben", "Clara" });
     const dora = (try store.addWithoutPhone(game, "Dora")).personal.?;
     try store.removePlayer(game, 1);
-    try store.draw(game, 1);
+    try store.draw(game, 1, &.{});
     _ = try reveal(game, game.player(2).?, t0);
     _ = try store.createGame("", super_admin, t0);
     const kept = try store.addAdmin("Kept");
@@ -1032,7 +1093,7 @@ test "a new round keeps the players" {
     try addPlayers(&store, game, &.{ "A", "B", "C" });
 
     try testing.expectError(error.NotDrawn, newRound(game));
-    try store.draw(game, 1);
+    try store.draw(game, 1, &.{});
     _ = try reveal(game, game.player(1).?, t0);
     try newRound(game);
 
@@ -1043,8 +1104,43 @@ test "a new round keeps the players" {
 
     // Latecomers can join again, and everyone can look at the new role.
     _ = try store.join(game, "D");
-    try store.draw(game, 2);
+    try store.draw(game, 2, &.{});
     _ = try reveal(game, game.player(1).?, t0 + 100);
+}
+
+test "closing joining" {
+    var prng: std.Random.DefaultPrng = undefined;
+    var store = testStore(&prng);
+    defer store.deinit();
+    const game = try store.createGame("", super_admin, t0);
+    _ = try store.join(game, "A");
+
+    try setJoining(game, false);
+    try testing.expectError(error.JoiningClosed, store.join(game, "B"));
+    // The game master can still add someone without a phone.
+    _ = try store.addWithoutPhone(game, "C");
+    try setJoining(game, true);
+    _ = try store.join(game, "B");
+
+    try setJoining(game, false);
+    try store.draw(game, 1, &.{});
+    try testing.expectError(error.AlreadyDrawn, setJoining(game, true));
+    try newRound(game);
+    try testing.expect(!game.closed);
+}
+
+test "removing several players" {
+    var prng: std.Random.DefaultPrng = undefined;
+    var store = testStore(&prng);
+    defer store.deinit();
+    const game = try store.createGame("", super_admin, t0);
+    try addPlayers(&store, game, &.{ "A", "Fake 1", "Fake 2", "B" });
+
+    try testing.expectError(error.NoSuchPlayer, store.removePlayers(game, &.{ 2, 9 }));
+    try testing.expectEqual(4, game.players.items.len);
+    try store.removePlayers(game, &.{ 2, 3 });
+    try testing.expectEqual(2, game.players.items.len);
+    try testing.expectEqualStrings("B", game.player(4).?.name);
 }
 
 test "unused games are deleted" {
