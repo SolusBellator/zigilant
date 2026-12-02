@@ -10,7 +10,9 @@ COPY src src
 COPY web web
 COPY docker/build.sh /usr/local/bin/build-zigilant
 ARG TARGETARCH
-RUN --mount=type=cache,target=/opt/zig \
+# Locked: the builds for both platforms run at the same time and would
+# otherwise unpack Zig into the same place together.
+RUN --mount=type=cache,target=/opt/zig,sharing=locked \
     --mount=type=cache,target=/root/.cache/zig \
     sh /usr/local/bin/build-zigilant && mkdir /data
 

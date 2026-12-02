@@ -20,8 +20,13 @@ if [ ! -x "$zig" ]; then
         # can't hand out another signed build instead.
         if minisign -V -P "$key" -m /tmp/zig.tar.xz -x /tmp/zig.tar.xz.minisig |
             grep -qF "$(printf 'file:%s\t' "$file")"; then
-            mkdir -p "/opt/zig/$version"
-            tar -xJf /tmp/zig.tar.xz -C "/opt/zig/$version" --strip-components=1
+            # Unpacked next to it and renamed, so a cancelled build never
+            # leaves half a Zig behind.
+            rm -rf "/opt/zig/$version.part"
+            mkdir -p "/opt/zig/$version.part"
+            tar -xJf /tmp/zig.tar.xz -C "/opt/zig/$version.part" --strip-components=1
+            rm -rf "/opt/zig/$version"
+            mv "/opt/zig/$version.part" "/opt/zig/$version"
             break
         fi
         echo "Signature check failed for $mirror"
