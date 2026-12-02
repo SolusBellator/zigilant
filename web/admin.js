@@ -101,6 +101,7 @@ function renderGame() {
       item.append(box);
     }
     item.append(h("span", { class: "name" }, p.name));
+    if (p.personal) item.append(h("span", { class: "seen" }, t().without_phone + " · " + p.personal));
     if (game.drawn) {
       if (showMurderers && p.murderer) item.append(h("span", { class: "tag" }, t().murderer_tag));
       if (p.seen) item.append(h("span", { class: "seen" }, "✓ " + t().seen));
@@ -123,6 +124,9 @@ function renderGame() {
       return h("li", null, h("label", { class: "check-row" }, box, h("span", { class: "name" }, a.name)));
     }));
   }
+
+  $("add-form").hidden = game.drawn || picking;
+  $("print-row").hidden = !players.some((p) => p.personal);
 
   $("draw-box").hidden = game.drawn || picking;
   $("pick-box").hidden = game.drawn || !picking;
@@ -274,6 +278,28 @@ $("add-admin-form").onsubmit = async (e) => {
   $("new-password-value").textContent = res.data.password;
   $("new-password").hidden = false;
   refresh();
+};
+
+$("add-form").onsubmit = async (e) => {
+  e.preventDefault();
+  const button = e.submitter;
+  button.disabled = true;
+  await change("/api/game/add", { name: $("add-name").value });
+  button.disabled = false;
+  if ($("error").hidden) $("add-name").value = "";
+};
+
+/** One card per person without a phone, to cut out and hand over folded. */
+$("print").onclick = () => {
+  const people = game.players.filter((p) => p.personal);
+  $("cards").replaceChildren(...people.map((p) => h("div", { class: "card" },
+    h("div", { class: "card-title" }, game.title || "Zigilant"),
+    h("div", { class: "card-name" }, p.name),
+    h("div", { class: "card-label" }, t().card_code),
+    h("div", { class: "card-code" }, p.personal),
+    h("p", null, t().card_text(location.host)),
+  )));
+  window.print();
 };
 
 $("draw-form").onsubmit = (e) => {

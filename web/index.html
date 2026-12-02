@@ -47,13 +47,25 @@
       </form>
     </section>
 
+    <section class="panel" id="code-view" hidden>
+      <h2 data-i18n="code_title"></h2>
+      <p class="muted" data-i18n="code_hint"></p>
+      <form id="code-form">
+        <label><span data-i18n="personal_code"></span>
+          <input type="text" class="code" id="personal-code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="11" required>
+        </label>
+        <button class="primary" type="submit" data-i18n="code_next"></button>
+        <button class="link-btn" id="code-cancel" type="button" data-i18n="cancel"></button>
+      </form>
+    </section>
+
     <p class="message" id="storage-warning" data-i18n="storage_warning" hidden></p>
 
     <section class="panel" id="wait-view" hidden>
       <h2 id="hello"></h2>
       <p class="muted" id="game-title"></p>
       <p id="player-count"></p>
-      <p class="note" data-i18n="wait"></p>
+      <p class="note" id="wait-text"></p>
       <button class="secondary danger" id="leave" type="button" data-i18n="leave"></button>
     </section>
 
@@ -76,6 +88,9 @@
       <p data-i18n="seen_text"></p>
       <button class="link-btn" id="new-game" type="button" data-i18n="new_game"></button>
     </section>
+
+    <p id="borrow-done-row" hidden><button class="primary" id="borrow-done" type="button" data-i18n="borrow_done"></button></p>
+    <p class="center" id="use-code-row" hidden><button class="link-btn" id="use-code" type="button" data-i18n="use_code"></button></p>
   </main>
 
   <footer>Zigilant __VERSION__ · © 2026 Tom J. Schneider</footer>

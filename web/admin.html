@@ -98,6 +98,14 @@
         <p class="empty" id="no-players" data-i18n="no_players"></p>
         <ul class="list" id="players"></ul>
 
+        <form class="draw actions" id="add-form" hidden>
+          <label><span data-i18n="add_without_phone"></span>
+            <input type="text" id="add-name" maxlength="40" autocomplete="off" required>
+          </label>
+          <button class="secondary" type="submit" data-i18n="add_person"></button>
+        </form>
+        <p class="actions" id="print-row" hidden><button class="secondary" id="print" type="button" data-i18n="print_cards"></button></p>
+
         <div class="actions" id="draw-box" hidden>
           <form class="draw" id="draw-form">
             <label><span data-i18n="count"></span>
@@ -135,5 +143,6 @@
 
   <footer>Zigilant __VERSION__ · © 2026 Tom J. Schneider</footer>
 </div>
+<div id="cards"></div>
 </body>
 </html>

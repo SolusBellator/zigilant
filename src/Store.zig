@@ -18,12 +18,16 @@ pub const max_admins = 20;
 pub const session_seconds = 12 * 60 * 60;
 /// Failed logins allowed per minute, for all admins together.
 pub const max_failed_logins = 10;
+/// Wrong personal codes allowed per minute, for everyone together.
+pub const max_failed_codes = 20;
 
 pub const Code = [code_len]u8;
 pub const Token = [32]u8;
 pub const Hash = [std.crypto.hash.sha2.Sha256.digest_length]u8;
 /// Four groups of four, e.g. "k7mq-x2pa-9tfe-wn4h".
 pub const Password = [19]u8;
+/// For players without a phone, e.g. "K7MQ-X2PA".
+pub const PersonalCode = [9]u8;
 
 /// The admin with the password from the environment.
 pub const super_admin: u32 = 0;
@@ -44,6 +48,8 @@ pub const Player = struct {
     id: u32,
     name: []u8,
     token: Token,
+    /// Players without a phone look at their role on any device with this.
+    personal: ?PersonalCode = null,
     murderer: bool = false,
     seen: bool = false,
     /// When the role was first shown, in seconds; 0 once it was hidden.
@@ -95,6 +101,24 @@ pub const Error = Allocator.Error || error{
     NoSuchAdmin,
 };
 
+/// Remembers the last `max` failures, for everyone together.
+fn Limiter(comptime max: usize) type {
+    return struct {
+        times: [max]i64 = @splat(std.math.minInt(i64)),
+        next: usize = 0,
+
+        /// The oldest of the last `max` failures was less than a minute ago.
+        fn blocked(l: *const @This(), now: i64) bool {
+            return l.times[l.next] > now - 60;
+        }
+
+        fn fail(l: *@This(), now: i64) void {
+            l.times[l.next] = now;
+            l.next = (l.next + 1) % max;
+        }
+    };
+}
+
 gpa: Allocator,
 random: std.Random,
 games: std.ArrayList(*Game) = .empty,
@@ -102,8 +126,8 @@ admins: std.ArrayList(Admin) = .empty,
 next_admin_id: u32 = super_admin + 1,
 // Not saved: a restart logs everyone out.
 sessions: std.ArrayList(Session) = .empty,
-failed_logins: [max_failed_logins]i64 = @splat(std.math.minInt(i64)),
-next_failed_login: usize = 0,
+failed_logins: Limiter(max_failed_logins) = .{},
+failed_codes: Limiter(max_failed_codes) = .{},
 
 pub fn init(gpa: Allocator, random: std.Random) Store {
     return .{ .gpa = gpa, .random = random };
@@ -184,6 +208,15 @@ pub fn seatByToken(store: *Store, token: []const u8) ?Seat {
 }
 
 pub fn join(store: *Store, game: *Game, name: []const u8) Error!*Player {
+    return store.addPlayer(game, name, null);
+}
+
+/// For someone without a phone, added by the game master.
+pub fn addWithoutPhone(store: *Store, game: *Game, name: []const u8) Error!*Player {
+    return store.addPlayer(game, name, store.newPersonalCode());
+}
+
+fn addPlayer(store: *Store, game: *Game, name: []const u8, personal: ?PersonalCode) Error!*Player {
     if (game.drawn) return error.AlreadyDrawn;
     if (game.players.items.len >= max_players) return error.GameFull;
     const clean = cleanText(name, max_name_len, false) orelse return error.NameInvalid;
@@ -197,9 +230,35 @@ pub fn join(store: *Store, game: *Game, name: []const u8) Error!*Player {
         .id = game.next_id,
         .name = owned,
         .token = store.newToken(),
+        .personal = personal,
     });
     game.next_id += 1;
     return &game.players.items[game.players.items.len - 1];
+}
+
+pub const CodeError = error{ UnknownCode, TooManyAttempts };
+
+/// Dashes, spaces and case don't matter.
+pub fn seatByPersonalCode(store: *Store, given: []const u8, now: i64) CodeError!Seat {
+    if (store.failed_codes.blocked(now)) return error.TooManyAttempts;
+    var typed: [8]u8 = undefined;
+    var n: usize = 0;
+    for (given) |c| {
+        if (c == '-' or c == ' ') continue;
+        if (n < typed.len) typed[n] = std.ascii.toUpper(c);
+        n += 1;
+    }
+    if (n == typed.len) {
+        for (store.games.items) |game| {
+            for (game.players.items) |*p| {
+                const code = p.personal orelse continue;
+                const stored = code[0..4].* ++ code[5..9].*;
+                if (std.crypto.timing_safe.eql([8]u8, stored, typed)) return .{ .game = game, .player = p };
+            }
+        }
+    }
+    store.failed_codes.fail(now);
+    return error.UnknownCode;
 }
 
 pub fn removePlayer(store: *Store, game: *Game, id: u32) Error!void {
@@ -337,8 +396,7 @@ pub fn adminName(store: *const Store, id: u32) ?[]const u8 {
 pub const LoginError = Allocator.Error || error{ WrongPassword, TooManyAttempts };
 
 pub fn login(store: *Store, super_password: []const u8, given: []const u8, now: i64) LoginError!Session {
-    // The oldest of the last few failures was less than a minute ago.
-    if (store.failed_logins[store.next_failed_login] > now - 60) return error.TooManyAttempts;
+    if (store.failed_logins.blocked(now)) return error.TooManyAttempts;
 
     const admin = admin: {
         if (passwordsMatch(super_password, given)) break :admin super_admin;
@@ -346,8 +404,7 @@ pub fn login(store: *Store, super_password: []const u8, given: []const u8, now: 
         for (store.admins.items) |a| {
             if (std.crypto.timing_safe.eql(Hash, a.hash, hash)) break :admin a.id;
         }
-        store.failed_logins[store.next_failed_login] = now;
-        store.next_failed_login = (store.next_failed_login + 1) % max_failed_logins;
+        store.failed_logins.fail(now);
         return error.WrongPassword;
     };
 
@@ -400,6 +457,27 @@ fn newToken(store: *Store) Token {
     return std.fmt.bytesToHex(bytes, .lower);
 }
 
+fn newPersonalCode(store: *Store) PersonalCode {
+    // No 0/O, 1/I/L: easy to read off a card.
+    const alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+    while (true) {
+        var code: PersonalCode = undefined;
+        for (&code, 0..) |*c, i| {
+            c.* = if (i == 4) '-' else alphabet[store.random.uintLessThan(usize, alphabet.len)];
+        }
+        if (!store.personalCodeExists(code)) return code;
+    }
+}
+
+fn personalCodeExists(store: *const Store, code: PersonalCode) bool {
+    for (store.games.items) |game| {
+        for (game.players.items) |p| {
+            if (p.personal != null and std.mem.eql(u8, &p.personal.?, &code)) return true;
+        }
+    }
+    return false;
+}
+
 fn newCode(store: *Store) Code {
     while (true) {
         var code: Code = undefined;
@@ -426,6 +504,7 @@ const SavedPlayer = struct {
     id: u32,
     name: []const u8,
     token: []const u8,
+    personal: ?[]const u8 = null,
     murderer: bool,
     seen: bool,
     seen_at: i64 = 0,
@@ -458,7 +537,15 @@ pub fn toJson(store: *const Store, arena: Allocator) Allocator.Error![]u8 {
     for (games, store.games.items) |*s, game| {
         const players = try arena.alloc(SavedPlayer, game.players.items.len);
         for (players, game.players.items) |*sp, *p| {
-            sp.* = .{ .id = p.id, .name = p.name, .token = &p.token, .murderer = p.murderer, .seen = p.seen, .seen_at = p.seen_at };
+            sp.* = .{
+                .id = p.id,
+                .name = p.name,
+                .token = &p.token,
+                .personal = if (p.personal) |*code| code else null,
+                .murderer = p.murderer,
+                .seen = p.seen,
+                .seen_at = p.seen_at,
+            };
         }
         s.* = .{
             .code = &game.code,
@@ -514,11 +601,16 @@ pub fn loadJson(store: *Store, json: []const u8) LoadError!void {
         try game.access.appendSlice(store.gpa, s.access);
         for (s.players) |sp| {
             if (sp.token.len != @sizeOf(Token) or sp.id >= s.next_id) return error.InvalidSaveFile;
+            const personal: ?PersonalCode = if (sp.personal) |code| personal: {
+                if (code.len != @sizeOf(PersonalCode)) return error.InvalidSaveFile;
+                break :personal code[0..@sizeOf(PersonalCode)].*;
+            } else null;
             const name = try store.gpa.dupe(u8, sp.name);
             game.players.append(store.gpa, .{
                 .id = sp.id,
                 .name = name,
                 .token = sp.token[0..@sizeOf(Token)].*,
+                .personal = personal,
                 .murderer = sp.murderer,
                 .seen = sp.seen,
                 .seen_at = sp.seen_at,
@@ -670,6 +762,44 @@ test "access to games" {
     try testing.expectEqual(0, z.access.items.len);
 }
 
+test "players without a phone use their personal code" {
+    var prng: std.Random.DefaultPrng = undefined;
+    var store = testStore(&prng);
+    defer store.deinit();
+    const game = try store.createGame("", super_admin);
+    _ = try store.join(game, "Anna");
+    const ben = try store.addWithoutPhone(game, "Ben");
+    const code = ben.personal.?;
+    try testing.expectEqual('-', code[4]);
+    try testing.expectEqual(null, game.player(1).?.personal);
+    try testing.expectError(error.NameTaken, store.addWithoutPhone(game, "anna"));
+
+    // As typed on a phone: lower case, no dash.
+    var typed: [8]u8 = undefined;
+    for (typed[0..4], code[0..4]) |*t, c| t.* = std.ascii.toLower(c);
+    for (typed[4..], code[5..]) |*t, c| t.* = std.ascii.toLower(c);
+    const seat = try store.seatByPersonalCode(&typed, t0);
+    try testing.expectEqual(game, seat.game);
+    try testing.expectEqualStrings("Ben", seat.player.name);
+    try testing.expectEqual(ben, (try store.seatByPersonalCode(&code, t0)).player);
+
+    try testing.expectError(error.UnknownCode, store.seatByPersonalCode("AAAA-AAAA", t0));
+    try testing.expectError(error.UnknownCode, store.seatByPersonalCode("", t0));
+    try testing.expectError(error.UnknownCode, store.seatByPersonalCode(&(code ++ "X".*), t0));
+}
+
+test "guessing personal codes is limited" {
+    var prng: std.Random.DefaultPrng = undefined;
+    var store = testStore(&prng);
+    defer store.deinit();
+    const game = try store.createGame("", super_admin);
+    const code = (try store.addWithoutPhone(game, "Ben")).personal.?;
+
+    for (0..max_failed_codes) |_| try testing.expectError(error.UnknownCode, store.seatByPersonalCode("AAAA-AAAA", t0));
+    try testing.expectError(error.TooManyAttempts, store.seatByPersonalCode(&code, t0 + 59));
+    _ = try store.seatByPersonalCode(&code, t0 + 60);
+}
+
 test "too many failed logins block logging in for a minute" {
     var prng: std.Random.DefaultPrng = undefined;
     var store = testStore(&prng);
@@ -783,6 +913,7 @@ test "save and load" {
     defer store.deinit();
     const game = try store.createGame("Camp \"2026\"", super_admin);
     try addPlayers(&store, game, &.{ "Anna", "Ben", "Clara" });
+    const dora = (try store.addWithoutPhone(game, "Dora")).personal.?;
     try store.removePlayer(game, 1);
     try store.draw(game, 1);
     _ = try reveal(game, game.player(2).?, t0);
@@ -803,7 +934,8 @@ test "save and load" {
     try testing.expectEqualStrings(json, try loaded.toJson(arena.allocator()));
     try testing.expectEqual(2, loaded.games.items.len);
     const g = loaded.gameByCode(&game.code).?;
-    try testing.expectEqual(4, g.next_id);
+    try testing.expectEqual(5, g.next_id);
+    try testing.expectEqualStrings("Dora", (try loaded.seatByPersonalCode(&dora, t0)).player.name);
     try testing.expect(g.player(2).?.seen);
     try testing.expectEqual(t0, g.player(2).?.seen_at);
     try testing.expect(g.allows(1));

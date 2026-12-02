@@ -11,6 +11,10 @@ Draws the murderers for the camp murder game, fairly and in secret.
 
 The game master sees who the murderers are and hands out the coin.
 
+People without a phone are added by the game master and get a printed card with a personal
+code. After the draw they enter it on any phone ("No phone of your own?") to see their role
+once; nothing is stored on that phone.
+
 The main admin logs in with `ZIGILANT_PASSWORD`, sees all games and can add more game masters,
 each with a generated password. They see only the games they created and the ones the main admin
 gave them access to, and they can't manage game masters. Removing one logs them out at once.

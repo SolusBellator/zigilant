@@ -55,6 +55,8 @@ a.primary { display: inline-block; text-decoration: none; }
 .danger:hover { border-color: var(--bad); }
 .link-btn { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; text-decoration: underline; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.center { text-align: center; }
+#borrow-done { width: 100%; }
 
 .message { border-radius: 12px; padding: 12px 14px; margin-bottom: 16px; background: var(--bad-soft); border: 1px solid var(--bad); }
 .note { border-radius: 12px; padding: 12px 14px; background: var(--warn-soft); border: 1px solid var(--warn); }
@@ -103,5 +105,19 @@ a.primary { display: inline-block; text-decoration: none; }
 details summary { cursor: pointer; font-weight: 600; }
 details[open] summary { margin-bottom: 12px; }
 #admin-link { overflow-wrap: anywhere; color: var(--accent); }
+/* Cards for players without a phone: only on paper. */
+#cards { display: none; }
+@media print {
+  @page { margin: 12mm; }
+  html, body { background: #fff; color: #000; }
+  body > .wrap { display: none; }
+  #cards { display: grid; grid-template-columns: 1fr 1fr; gap: 0; }
+  .card { border: 1px dashed #888; padding: 8mm; break-inside: avoid; font-size: 10.5pt; line-height: 1.4; }
+  .card-title { color: #555; font-size: 9pt; }
+  .card-name { font-size: 16pt; font-weight: 700; margin: 2mm 0 4mm; }
+  .card-label { font-size: 9pt; color: #555; }
+  .card-code { font: 700 22pt/1.2 ui-monospace, Consolas, monospace; letter-spacing: .06em; margin-bottom: 3mm; }
+  .card p { margin: 0; }
+}
 .draw { display: grid; grid-template-columns: 1fr auto; gap: 12px; align-items: end; }
 .draw input { max-width: 120px; }
