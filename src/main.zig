@@ -22,6 +22,15 @@ const usage =
     \\
 ;
 
+const first_year = 2026;
+
+/// For the copyright: "2026", or "2026-2028" in later years.
+fn copyrightYears(buffer: *[16]u8, now: i64) []const u8 {
+    const year = if (now < 0) first_year else (std.time.epoch.EpochSeconds{ .secs = @intCast(now) }).getEpochDay().calculateYearDay().year;
+    if (year <= first_year) return std.fmt.bufPrint(buffer, "{d}", .{first_year}) catch unreachable;
+    return std.fmt.bufPrint(buffer, "{d}-{d}", .{ first_year, year }) catch unreachable;
+}
+
 /// How long a page's "wait" request is held open before the server answers
 /// that nothing changed. Below the usual proxy timeout of 60 seconds.
 const wait_seconds = 25;
@@ -252,6 +261,9 @@ const App = struct {
         const extension = std.fs.path.extension(name);
         if (std.mem.eql(u8, extension, ".html")) {
             content = try std.mem.replaceOwned(u8, arena, content, "__VERSION__", app.config.version);
+            var years: [16]u8 = undefined;
+            const now = Io.Clock.real.now(app.io).toSeconds();
+            content = try std.mem.replaceOwned(u8, arena, content, "__YEARS__", copyrightYears(&years, now));
         }
         const content_type = if (std.mem.eql(u8, extension, ".html"))
             "text/html; charset=utf-8"
@@ -443,4 +455,13 @@ pub fn main(init: std.process.Init) !void {
             stream.close(io);
         };
     }
+}
+
+test "copyright years run up to the current year" {
+    var buffer: [16]u8 = undefined;
+    try std.testing.expectEqualStrings("2026", copyrightYears(&buffer, 1_780_000_000)); // June 2026
+    try std.testing.expectEqualStrings("2026", copyrightYears(&buffer, 1_798_761_599)); // 31.12.2026, 23:59:59
+    try std.testing.expectEqualStrings("2026-2027", copyrightYears(&buffer, 1_798_761_600)); // 1.1.2027
+    try std.testing.expectEqualStrings("2026-2030", copyrightYears(&buffer, 1_900_000_000));
+    try std.testing.expectEqualStrings("2026", copyrightYears(&buffer, -1));
 }
